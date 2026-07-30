@@ -343,6 +343,7 @@ async function readJson(req) {
 
 function apiErrorCode(error) {
   if (error?.code === 'ENOENT') return 404;
+  if (error?.statusCode) return error.statusCode;
   if (/not found|unknown project/i.test(error?.message || '')) return 404;
   if (/Docker is installed but not running|Docker was not found/i.test(error?.message || '')) return 503;
   return 400;
