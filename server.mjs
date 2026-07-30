@@ -19,9 +19,21 @@ import { readFile, stat } from 'node:fs/promises';
 import { join, normalize, extname, resolve } from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { homedir } from 'node:os';
+import { ProjectStore } from './src/server/project-store.mjs';
+import { DockerRuntimeManager } from './src/server/docker-runtime.mjs';
 
 const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)));
 const PORT = Number(process.env.PORT) || 4321;
+const HOST = process.env.HOST || '127.0.0.1';
+const PROJECTS_ROOT = resolve(process.env.COWEB_PROJECTS_DIR || join(homedir(), '.coweb', 'projects'));
+const projectStore = new ProjectStore(PROJECTS_ROOT);
+const runtimeManager = new DockerRuntimeManager(projectStore);
+await projectStore.init();
+// The CLI bridge lets CoWeb use agent CLIs you already logged into (Codex, Claude)
+// so builds run on YOUR existing subscription — no API key, no extra cost.
+// It is off by default because it can modify project files. Enable explicitly.
+const CLI_ENABLED = process.env.COWEB_CLI === '1';
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -50,9 +62,224 @@ function safePath(urlPath) {
   return abs;
 }
 
+/* ----------------------------------------------------------------------------
+   CLI bridge — run agent CLIs the user already logged into (their subscription).
+   Strict allowlist. Prompt is passed via stdin (never interpolated into a shell),
+   so there is no command injection surface.
+---------------------------------------------------------------------------- */
+const CLI_AGENTS = {
+  // codex exec: non-interactive, uses the user's `codex login` (ChatGPT plan).
+  codex: {
+    label: 'Codex (ChatGPT subscription)',
+    cmd: 'codex',
+    args: ['exec', '--skip-git-repo-check'],
+    stdinPrompt: true,
+    parse: parseCodexOutput,
+  },
+  // claude -p: headless print mode, uses the user's Claude login.
+  claude: {
+    label: 'Claude Code (subscription)',
+    cmd: 'claude',
+    args: ['-p'],
+    stdinPrompt: true,
+    parse: (out) => out.trim(),
+  },
+};
+
+// Codex prints a header, hook lines, a `codex` marker, then the answer, then
+// `tokens used`. Extract just the assistant's final message.
+function parseCodexOutput(raw) {
+  const lines = raw.split(/\r?\n/);
+  // Find the last standalone "codex" marker line; answer follows it.
+  let start = -1;
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i].trim() === 'codex') start = i;
+  }
+  let body;
+  if (start >= 0) {
+    body = lines.slice(start + 1);
+    // stop at the trailing "tokens used" / hook footer
+    const stop = body.findIndex((l) => /^tokens used\b/i.test(l.trim()) || /^hook:\s/i.test(l.trim()));
+    if (stop >= 0) body = body.slice(0, stop);
+  } else {
+    body = lines;
+  }
+  return body.join('\n').trim();
+}
+
+function runCli(agentKey, prompt, cwd) {
+  return new Promise((resolve) => {
+    const agent = CLI_AGENTS[agentKey];
+    if (!agent) return resolve({ ok: false, error: 'unknown agent' });
+    // Windows: npm-installed CLIs are .ps1/.cmd shims, so run through the shell
+    // resolver. We never put the prompt on the command line — it goes via stdin.
+    const isWin = process.platform === 'win32';
+    const child = spawn(agent.cmd, agent.args, {
+      cwd: cwd && cwd.startsWith(ROOT) ? cwd : ROOT,
+      shell: isWin,          // resolve .cmd/.ps1 shims on Windows
+      env: { ...process.env, NO_COLOR: '1' },
+      windowsHide: true,
+    });
+    let out = '', err = '';
+    const timeout = setTimeout(() => { child.kill(); resolve({ ok: false, error: 'CLI timed out (180s)' }); }, 180000);
+    child.stdout.on('data', (d) => { out += d; });
+    child.stderr.on('data', (d) => { err += d; });
+    child.on('error', (e) => { clearTimeout(timeout); resolve({ ok: false, error: 'spawn failed: ' + e.message }); });
+    child.on('close', (code) => {
+      clearTimeout(timeout);
+      const text = agent.parse(out);
+      if (!text && code !== 0) return resolve({ ok: false, error: (err || 'exit ' + code).slice(0, 500) });
+      resolve({ ok: true, content: text, raw: out.slice(0, 200000) });
+    });
+    if (agent.stdinPrompt) { child.stdin.write(prompt); child.stdin.end(); }
+  });
+}
+
+// Which allowlisted CLIs are actually installed + reachable?
+function detectClis() {
+  const isWin = process.platform === 'win32';
+  const checks = Object.entries(CLI_AGENTS).map(([key, a]) => new Promise((resolve) => {
+    const probe = spawn(a.cmd, ['--version'], { shell: isWin, windowsHide: true, env: { ...process.env, NO_COLOR: '1' } });
+    let seen = false;
+    const to = setTimeout(() => { if (!seen) { probe.kill(); resolve([key, false]); } }, 8000);
+    probe.on('error', () => { seen = true; clearTimeout(to); resolve([key, false]); });
+    probe.on('close', (code) => { seen = true; clearTimeout(to); resolve([key, code === 0]); });
+  }));
+  return Promise.all(checks).then((entries) => Object.fromEntries(entries));
+}
+
+function readReqBody(req, limit = 2 * 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    let data = '';
+    req.on('data', (c) => { data += c; if (data.length > limit) reject(new Error('payload too large')); });
+    req.on('end', () => resolve(data));
+    req.on('error', reject);
+  });
+}
+
+function sendJson(res, code, obj) {
+  res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-cache' });
+  res.end(JSON.stringify(obj));
+}
+
+async function readJson(req) {
+  try {
+    return JSON.parse(await readReqBody(req));
+  } catch {
+    throw new Error('invalid JSON body');
+  }
+}
+
+function apiErrorCode(error) {
+  if (error?.code === 'ENOENT') return 404;
+  if (/not found|unknown project/i.test(error?.message || '')) return 404;
+  if (/Docker is installed but not running|Docker was not found/i.test(error?.message || '')) return 503;
+  return 400;
+}
+
+async function handleApi(req, res, url) {
+  const path = url.pathname;
+  if (path === '/api/health' && req.method === 'GET') {
+    const docker = await runtimeManager.dockerInfo();
+    return sendJson(res, 200, {
+      ok: true,
+      docker,
+      projectsRoot: PROJECTS_ROOT,
+      runtimes: ['static', 'php', 'node'],
+      cliEnabled: CLI_ENABLED,
+    });
+  }
+
+  if (path === '/api/projects' && req.method === 'GET') {
+    return sendJson(res, 200, { projects: await projectStore.listProjects() });
+  }
+  if (path === '/api/projects' && req.method === 'POST') {
+    const project = await projectStore.createProject(await readJson(req));
+    return sendJson(res, 201, { project, files: await projectStore.listFiles(project.id) });
+  }
+
+  const match = path.match(/^\/api\/projects\/([a-z0-9-]+)(?:\/(.*))?$/i);
+  if (!match) return sendJson(res, 404, { ok: false, error: 'unknown API route' });
+  const projectId = match[1];
+  const action = match[2] || '';
+
+  if (!action && req.method === 'GET') {
+    const project = await projectStore.getProject(projectId);
+    const files = await projectStore.listFiles(projectId);
+    const runtime = await runtimeManager.status(projectId);
+    return sendJson(res, 200, { project, files, runtime });
+  }
+  if (!action && req.method === 'PATCH') {
+    return sendJson(res, 200, { project: await projectStore.updateProject(projectId, await readJson(req)) });
+  }
+  if (action === 'files' && req.method === 'GET') {
+    return sendJson(res, 200, { files: await projectStore.listFiles(projectId) });
+  }
+  if (action === 'files' && req.method === 'PUT') {
+    const body = await readJson(req);
+    return sendJson(res, 200, { written: await projectStore.writeTextFiles(projectId, body.files) });
+  }
+  if (action === 'file' && req.method === 'GET') {
+    const filePath = url.searchParams.get('path');
+    return sendJson(res, 200, { path: filePath, content: await projectStore.readTextFile(projectId, filePath) });
+  }
+  if (action === 'file' && req.method === 'PUT') {
+    const body = await readJson(req);
+    return sendJson(res, 200, { file: await projectStore.writeTextFile(projectId, body.path, body.content) });
+  }
+  if (action === 'runtime/start' && req.method === 'POST') {
+    const body = await readJson(req).catch(() => ({}));
+    return sendJson(res, 200, { runtime: await runtimeManager.start(projectId, body.runtime || 'auto') });
+  }
+  if (action === 'runtime/stop' && req.method === 'POST') {
+    return sendJson(res, 200, { runtime: await runtimeManager.stop(projectId) });
+  }
+  if (action === 'runtime/status' && req.method === 'GET') {
+    return sendJson(res, 200, { runtime: await runtimeManager.status(projectId) });
+  }
+  if (action === 'runtime/logs' && req.method === 'GET') {
+    return sendJson(res, 200, await runtimeManager.logs(projectId, url.searchParams.get('tail')));
+  }
+  return sendJson(res, 404, { ok: false, error: 'unknown project API route' });
+}
+
+
 const server = http.createServer(async (req, res) => {
   try {
-    let abs = safePath(req.url || '/');
+    const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+    if (url.pathname.startsWith('/api/')) {
+      try {
+        return await handleApi(req, res, url);
+      } catch (error) {
+        return sendJson(res, apiErrorCode(error), { ok: false, error: error.message });
+      }
+    }
+
+    // --- CLI bridge routes (only when enabled) ---
+    if (CLI_ENABLED && url.pathname.startsWith('/cli/')) {
+      const path = url.pathname;
+      if (path === '/cli/status' && req.method === 'GET') {
+        const clis = await detectClis();
+        const agents = Object.fromEntries(Object.entries(CLI_AGENTS).map(([k, a]) => [k, { label: a.label, available: !!clis[k] }]));
+        return sendJson(res, 200, { enabled: true, agents });
+      }
+      if (path === '/cli/run' && req.method === 'POST') {
+        let body;
+        try { body = await readJson(req); }
+        catch { return sendJson(res, 400, { ok: false, error: 'bad json' }); }
+        const agent = String(body.agent || '');
+        const prompt = String(body.prompt || '');
+        if (!CLI_AGENTS[agent]) return sendJson(res, 400, { ok: false, error: 'agent not allowed' });
+        if (!prompt.trim()) return sendJson(res, 400, { ok: false, error: 'empty prompt' });
+        let cwd = ROOT;
+        if (body.projectId) cwd = projectStore.projectDir(String(body.projectId));
+        const result = await runCli(agent, prompt, cwd);
+        return sendJson(res, result.ok ? 200 : 500, result);
+      }
+      return sendJson(res, 404, { ok: false, error: 'unknown cli route' });
+    }
+
+    let abs = safePath(url.pathname);
     if (!abs) {
       res.writeHead(403).end('Forbidden');
       return;
@@ -84,7 +311,7 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(200, headers);
     res.end(body);
   } catch (err) {
-    res.writeHead(500, { 'Content-Type': 'text/plain' }).end('Server error: ' + err.message);
+      res.writeHead(500, { 'Content-Type': 'text/plain' }).end('Server error: ' + err.message);
   }
 });
 
@@ -116,7 +343,7 @@ server.on('error', (err) => {
     portAttempts++;
     const next = PORT + portAttempts;
     console.log(`  Port ${busy} is in use (CoWeb may already be running there). Trying ${next} ...`);
-    setTimeout(() => server.listen(next), 150);
+    setTimeout(() => server.listen(next, HOST), 150);
   } else if (err.code === 'EADDRINUSE') {
     console.error(`\n  No free port in ${PORT}..${PORT + MAX_PORT_ATTEMPTS}.`);
     console.error(`  Another CoWeb server is probably already running — open http://localhost:${PORT}/\n`);
@@ -132,9 +359,12 @@ server.on('listening', () => {
   const url = `http://localhost:${port}/`;
   console.log(`\n  CoWeb serving ${ROOT}`);
   console.log(`  ${url}\n`);
+  console.log(`  Projects: ${PROJECTS_ROOT}`);
+  console.log(`  Runtime API: Docker-backed static, PHP, and Node`);
+  console.log(`  CLI subscription bridge: ${CLI_ENABLED ? 'ON' : 'OFF (set COWEB_CLI=1 to enable)'}`);
   console.log('  Cross-origin isolation: ' + (process.env.COWEB_ISOLATE === '1' ? 'ON (WebContainers-ready)' : 'OFF (set COWEB_ISOLATE=1 for WebContainers)'));
   console.log('  Press Ctrl+C to stop.\n');
   openBrowser(url);
 });
 
-server.listen(PORT);
+server.listen(PORT, HOST);
