@@ -10,6 +10,9 @@ build/
 projects/
 *.zip
 
+# GIF recording scratch (dev only)
+.gifscratch/
+
 # Editor and OS noise
 .vscode/
 .idea/

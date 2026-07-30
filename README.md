@@ -16,8 +16,8 @@ It also connects to **cloud models by API** (OpenRouter or any OpenAI-compatible
 > New here? Open the app and take the built-in **guided tour** (Help button), or
 > read the [full Usage Guide](docs/USAGE.md).
 
-<!-- Drop a demo GIF here: a local model building a page with zero cloud cost. -->
-<!-- ![CoWeb demo](docs/demo.gif) -->
+<!-- A local model building a page live, with zero cloud cost. -->
+![CoWeb demo](docs/demo.gif)
 
 ---
 
