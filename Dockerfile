@@ -8,7 +8,7 @@ FROM node:22-alpine
 
 WORKDIR /app
 
-COPY package.json server.mjs index.html app.js skills.js style.js runtime-bridge.js ./
+COPY package.json server.mjs index.html app.js mcp.js skills.js style.js runtime-bridge.js ./
 COPY src ./src
 COPY docs ./docs
 
