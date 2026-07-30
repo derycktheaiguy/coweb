@@ -15,6 +15,7 @@ const DEFAULT_CONFIG = {
   provider: 'ollama',            // ollama | openrouter | custom
   baseUrl: 'http://localhost:11434/v1',
   apiKey: '',
+  oauthConnected: false,         // true when the key came from an OAuth sign-in
   layers: {
     // model gets auto-filled after a model list loads
     director:  { model: '', temperature: 0.4, maxTokens: 2048 },
@@ -143,13 +144,103 @@ function syncSettingsUI() {
   $('baseUrl').value = config.baseUrl;
   $('apiKey').value = config.apiKey;
   $('apiKeyField').style.display = preset.key ? 'flex' : 'none';
+  // OAuth is offered for OpenRouter (the provider that supports a public PKCE flow).
+  const showOauth = config.provider === 'openrouter';
+  $('oauthField').style.display = showOauth ? 'flex' : 'none';
+  if (showOauth) {
+    const connected = !!config.apiKey && config.oauthConnected;
+    $('oauthConnect').textContent = connected ? 'Reconnect OpenRouter' : 'Connect with OpenRouter';
+    $('oauthDesc').innerHTML = connected
+      ? 'Connected via OAuth. Your OpenRouter account key is in this browser only.'
+      : 'One-click sign-in with your OpenRouter account (OAuth) — no manual key. Uses your existing OpenRouter credits/subscription.';
+  }
   $('easyMode').style.display = config.mode === 'easy' ? 'block' : 'none';
   $('advancedMode').style.display = config.mode === 'advanced' ? 'block' : 'none';
   if (config.mode === 'advanced') renderLayerGrid();
 }
 
+/* ----------------------------------------------------------------------------
+   OAuth (PKCE) — one-click connect for providers that support it.
+   OpenRouter: https://openrouter.ai/docs/use-cases/oauth-pkce
+---------------------------------------------------------------------------- */
+function base64url(bytes) {
+  let bin = '';
+  for (const b of new Uint8Array(bytes)) bin += String.fromCharCode(b);
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+async function sha256Challenge(verifier) {
+  const data = new TextEncoder().encode(verifier);
+  const hash = await crypto.subtle.digest('SHA-256', data);
+  return base64url(hash);
+}
+function randomVerifier() {
+  const arr = new Uint8Array(48);
+  crypto.getRandomValues(arr);
+  return base64url(arr);
+}
+
+async function startOpenRouterOAuth() {
+  // file:// cannot receive an OAuth redirect reliably; require an http origin.
+  if (location.protocol === 'file:') {
+    toast('OAuth needs a local server. Run: node server.mjs, then open the localhost URL.', 'bad');
+    addMsg('system', 'To use one-click OpenRouter sign-in, start CoWeb with "node server.mjs" and open the http://localhost URL. Then click Connect again. (The file:// protocol cannot receive the OAuth redirect.)');
+    return;
+  }
+  const verifier = randomVerifier();
+  const challenge = await sha256Challenge(verifier);
+  sessionStorage.setItem('coweb.pkce.verifier', verifier);
+  sessionStorage.setItem('coweb.pkce.pending', '1');
+  const callback = location.origin + location.pathname; // return to this page
+  const url = 'https://openrouter.ai/auth?callback_url=' + encodeURIComponent(callback)
+    + '&code_challenge=' + encodeURIComponent(challenge)
+    + '&code_challenge_method=S256';
+  window.location.href = url;   // full redirect; we resume on return
+}
+
+async function completeOpenRouterOAuth(code) {
+  const verifier = sessionStorage.getItem('coweb.pkce.verifier');
+  sessionStorage.removeItem('coweb.pkce.pending');
+  addMsg('system', 'Finishing OpenRouter sign-in…');
+  try {
+    const res = await fetch('https://openrouter.ai/api/v1/auth/keys', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code, code_verifier: verifier, code_challenge_method: 'S256' }),
+    });
+    if (!res.ok) throw new Error('exchange failed ' + res.status);
+    const { key } = await res.json();
+    if (!key) throw new Error('no key returned');
+    config.provider = 'openrouter';
+    config.baseUrl = PROVIDER_PRESETS.openrouter.baseUrl;
+    config.apiKey = key;
+    config.oauthConnected = true;
+    saveConfig();
+    // clean the code out of the URL
+    history.replaceState({}, document.title, location.origin + location.pathname);
+    toast('Connected to OpenRouter', 'good');
+    try { await loadModels(); setConnected(true); addMsg('system', 'OpenRouter connected. Models loaded and layers assigned.'); }
+    catch { addMsg('system', 'OpenRouter connected. Open Settings and Test connection to load models.'); }
+    sessionStorage.removeItem('coweb.pkce.verifier');
+  } catch (e) {
+    toast('OAuth failed: ' + e.message, 'bad');
+    addMsg('system', 'OpenRouter sign-in failed: ' + e.message + '. You can still paste an API key manually in Settings.');
+  }
+}
+
+// Handle the redirect back from OpenRouter (?code=...).
+function handleOAuthCallback() {
+  const params = new URLSearchParams(location.search);
+  const code = params.get('code');
+  if (code && sessionStorage.getItem('coweb.pkce.pending')) {
+    completeOpenRouterOAuth(code);
+    return true;
+  }
+  return false;
+}
+
 $('baseUrl').oninput = (e) => config.baseUrl = e.target.value.trim();
 $('apiKey').oninput = (e) => config.apiKey = e.target.value.trim();
+$('oauthConnect').onclick = startOpenRouterOAuth;
 
 function renderLayerGrid() {
   const grid = $('layerGrid');
@@ -215,13 +306,22 @@ function populateModelOverride() {
 }
 
 // Heuristic auto-routing so a fresh user gets working defaults with no effort.
-function autoAssignLayers() {
+// force=true reassigns even filled slots (used when switching providers, where the
+// old model ids no longer exist in the new catalog).
+function autoAssignLayers(force = false) {
   if (!availableModels.length) return;
   const ids = availableModels.map(m => m.id);
+  const idSet = new Set(ids);
+  // If a layer points at a model the current provider does not offer, clear it so
+  // it gets reassigned below. This makes an OAuth/provider switch "just work".
+  const L0 = config.layers;
+  for (const k of Object.keys(L0)) {
+    if (force || (L0[k].model && !idSet.has(L0[k].model))) L0[k].model = '';
+  }
   const nanoHints = /(0\.?5b|1\.?\d?b|2b|3b|mini|nano|small|haiku|flash|tiny|lfm|minicpm)/i;
   const codeHints = /(cod(e|er)|qwen|deepseek|sonnet|llama|gpt|glm|mistral|granite|gemma)/i;
   const bigHints  = /(9b|1[0-9]b|2[0-9]b|3[0-9]b|70b|opus|pro|large|moe|k2|laguna|max)/i;
-  const visHints  = /(vision|vl|ocr|granite-vision|llava|moondream|minicpm-v)/i;
+  const visHints  = /(vision|vl|ocr|granite-vision|llava|moondream|minicpm-v|gpt-4o|gemini)/i;
   const writeHints = /(writer|mythos|claude|opus|sonnet|gpt|hermes|nemo|storyteller|instruct)/i;
 
   const pick = (re, fallbackIdx = 0) => ids.find(x => re.test(x)) || ids[fallbackIdx] || '';
@@ -1107,6 +1207,8 @@ $('tourSkip').onclick = endTour;
   renderAssets();
   renderSkillChips();
   if (typeof initStyleUI === 'function') initStyleUI();
+  // If we're returning from an OpenRouter OAuth redirect, finish that first.
+  if (handleOAuthCallback()) return;
   addMsg('system', 'Welcome to CoWeb. Detecting a local model…');
   try {
     await loadModels();

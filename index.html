@@ -454,6 +454,10 @@ kbd { font-family: var(--mono); font-size: 11px; background: var(--chip); border
           <input type="password" id="apiKey" placeholder="sk-..." />
           <div class="desc">Stored in your browser localStorage only. Never sent anywhere except the provider.</div>
         </div>
+        <div class="field" id="oauthField" style="display:none;">
+          <button class="btn primary" id="oauthConnect" style="align-self:flex-start;">Connect with OpenRouter</button>
+          <div class="desc" id="oauthDesc">One-click sign-in with your OpenRouter account (OAuth) — no manual key. Uses your existing OpenRouter credits/subscription.</div>
+        </div>
         <div class="field">
           <label>Media (images)</label>
           <div class="desc">Free image generation via Pollinations.ai. Zero key, works immediately.</div>

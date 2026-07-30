@@ -47,6 +47,23 @@ Model      the model id exactly as the provider expects
 Works with Groq, Together, Fireworks, DeepSeek, xAI, Perplexity, LM Studio,
 llama.cpp, or any proxy. New providers never need a CoWeb update.
 
+### One-click sign-in (OAuth)
+For **OpenRouter**, you can skip manual keys entirely. Select **OpenRouter** in
+Settings and click **Connect with OpenRouter**. You log into your OpenRouter
+account, approve CoWeb, and a user-controlled key is created and stored in your
+browser automatically. It uses your existing OpenRouter credits.
+
+> OAuth requires an `http://localhost` origin, so run CoWeb with `node server.mjs`
+> (not by double-clicking the file) for the sign-in redirect to work.
+
+**About using a ChatGPT Plus / Codex or Claude subscription directly:** this is not
+possible for any third-party app, including CoWeb. Those "Sign in with ChatGPT"
+buttons belong to OpenAI's own first-party apps and are tied to their private
+clients; there is no public OAuth that lets another app bill against your chat
+subscription, and attempting it violates their terms. To use those models in CoWeb,
+use the provider's **API key** (billed per token) via Custom, or reach them through
+OpenRouter.
+
 > **Mix local and cloud.** In **Advanced** mode you assign a model per layer.
 > Example: a tiny local model for fast edits, Claude via API for planning.
 

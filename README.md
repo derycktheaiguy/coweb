@@ -64,6 +64,7 @@ docker compose up
 - **Three-panel UI** — chat, live render, code. Collapsible. **Light / dark toggle.**
 - **Any model, any provider** — Ollama (local), OpenRouter, or any OpenAI-compatible
   endpoint. Models are auto-discovered from the provider's `/models` endpoint.
+  **One-click OAuth** sign-in for OpenRouter (no manual keys).
 - **Six-layer routing** — CoWeb classifies each turn and routes it to the right tier
   (Director / Vision / Reasoning / Nano / Writer). Short edits go to the fast model,
   full builds to the strong one. Force a **specific model per turn**, so you can build
