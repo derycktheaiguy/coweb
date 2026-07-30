@@ -1,0 +1,42 @@
+# Optional isolated setup: CoWeb + a local Ollama, one command.
+#
+#   docker compose up
+#
+# Then open http://localhost:4321/ and point CoWeb's LLM config at
+# the bundled Ollama (Base URL: http://localhost:11434/v1).
+#
+# Notes:
+#   - Ollama here runs CPU-only by default. For NVIDIA GPUs, uncomment the
+#     "deploy" block below (requires the NVIDIA Container Toolkit).
+#   - Models are persisted in the named volume, so you only download once.
+services:
+  coweb:
+    build: .
+    image: coweb:local
+    ports:
+      - "4321:4321"
+    restart: unless-stopped
+    depends_on:
+      - ollama
+
+  ollama:
+    image: ollama/ollama:latest
+    environment:
+      # Let the browser-based app call this Ollama.
+      OLLAMA_ORIGINS: "*"
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama-models:/root/.ollama
+    restart: unless-stopped
+    # Uncomment for NVIDIA GPU acceleration:
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: all
+    #           capabilities: [gpu]
+
+volumes:
+  ollama-models:
