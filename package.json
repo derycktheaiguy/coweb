@@ -51,9 +51,19 @@
     "Dockerfile",
     "docker-compose.yml",
     "README.md",
+    "CONTRIBUTING.md",
+    "SECURITY.md",
     "LICENSE"
   ],
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/derycktheaiguy/coweb.git"
+  },
+  "bugs": {
+    "url": "https://github.com/derycktheaiguy/coweb/issues"
+  },
+  "homepage": "https://github.com/derycktheaiguy/coweb#readme",
   "engines": {
     "node": ">=18.0.0"
   }

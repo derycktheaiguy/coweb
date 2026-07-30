@@ -6,6 +6,60 @@ If your problem is not listed here, check **[Usage Guide](USAGE.md)** and
 
 ---
 
+## 0. Start here: 60-second diagnostic
+
+Most reported problems come from an incomplete setup rather than a bug. Run
+these five checks in order before reading further. Each one rules out a whole
+class of failures.
+
+| # | Check | Command | Expected |
+|---|---|---|---|
+| 1 | Node version | `node --version` | `v18.0.0` or later |
+| 2 | Docker daemon | `docker version` | Both **Client** and **Server** sections print, no error |
+| 3 | Server running | `npm start` | Terminal prints `CoWeb ... http://localhost:4321/` |
+| 4 | Correct URL | open the printed URL | Not `file:///...index.html` |
+| 5 | Model reachable | **Settings → Test connection** | Model list populates |
+
+If a check fails, jump straight to the matching section:
+
+- Check 1 fails → [Setup](#1-setup)
+- Check 2 fails → [Setup](#1-setup) and [Runtime and Docker](#3-runtime-and-docker)
+- Checks 3-4 fail → [Setup](#1-setup) and [Common Misunderstandings](#9-common-misunderstandings)
+- Check 5 fails → [Model Connection](#2-model-connection)
+
+### The five most common user-side mistakes
+
+1. **Opening `index.html` directly.** The workspace is a client for a local
+   server. Without `npm start` there is no project storage, no Docker control,
+   and no preview proxy. Always use the printed `http://localhost` URL.
+2. **Docker installed but not started.** Installing Docker Desktop does not
+   start the daemon. Launch it and wait for the status indicator to settle
+   before pressing **Run**.
+3. **Using the wrong port after a fallback.** If `4321` was busy, CoWeb moves
+   to the next free port and prints it. A stale bookmark to `4321` will hit
+   whatever else is listening there.
+4. **Skipping the Ollama CORS setup.** A browser cannot call Ollama until
+   `OLLAMA_ORIGINS` is set and Ollama is restarted. Run `scripts/setup.ps1`
+   (Windows) or `scripts/setup.sh` (macOS/Linux).
+5. **Expecting the CLI bridge to be on by default.** It is opt-in. Start with
+   `COWEB_CLI=1` because the bridge grants an agent direct project access.
+
+### Collecting information for a bug report
+
+If nothing above resolves the issue, gather this before opening an issue:
+
+```bash
+node --version
+docker version
+npm start          # copy the full terminal output
+```
+
+Also include your operating system and version, the browser and version, the
+exact error text from the CoWeb status bar or **Logs** panel, and the steps
+that reproduce the problem. Never paste API keys, tokens, or `.env` contents.
+
+---
+
 ## 1. Setup
 
 ### "workspace unavailable" in the bottom bar

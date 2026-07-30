@@ -392,7 +392,7 @@ Browser JavaScript in a generated application still follows normal browser behav
 
 ## 17. Troubleshooting
 
-A dedicated **[Troubleshooting Guide](TROUBLESHOOTING.md)** covers common errors in detail. Below are the most frequent issues and their quick resolutions.
+A dedicated **[Troubleshooting Guide](TROUBLESHOOTING.md)** covers common errors in detail, and its **[60-second diagnostic](TROUBLESHOOTING.md#0-start-here-60-second-diagnostic)** rules out the most frequent setup mistakes in five checks. Below are the most frequent issues and their quick resolutions.
 
 ### "workspace unavailable" in the bottom bar
 

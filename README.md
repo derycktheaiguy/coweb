@@ -45,7 +45,7 @@ loop, and a live render. The harness is the product.
 ## Quick start
 
 ```bash
-git clone https://github.com/<account>/coweb.git
+git clone https://github.com/derycktheaiguy/coweb.git
 cd coweb
 npm start
 ```
@@ -138,6 +138,17 @@ Generated applications are untrusted code. CoWeb uses a split design:
 - CLI bridge filters sensitive environment variables
 
 Do not expose CoWeb directly to the public internet.
+
+---
+
+## Something not working?
+
+Start with the [60-second diagnostic](docs/TROUBLESHOOTING.md#0-start-here-60-second-diagnostic).
+It rules out the five setup mistakes behind most reported problems: opening
+`index.html` directly, Docker not started, a changed fallback port, missing
+Ollama CORS setup, and the opt-in CLI bridge. The full
+[Troubleshooting Guide](docs/TROUBLESHOOTING.md) covers setup, model
+connections, Docker runtimes, project files, the CLI bridge, MCP, and the UI.
 
 ---
 
