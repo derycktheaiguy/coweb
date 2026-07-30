@@ -1,20 +1,29 @@
-# Optional isolated setup: CoWeb + a local Ollama, one command.
+# Optional containerized CoWeb UI/control plane plus Ollama.
 #
-#   docker compose up
-#
-# Then open http://localhost:4321/ and point CoWeb's LLM config at
-# the bundled Ollama (Base URL: http://localhost:11434/v1).
-#
-# Notes:
-#   - Ollama here runs CPU-only by default. For NVIDIA GPUs, uncomment the
-#     "deploy" block below (requires the NVIDIA Container Toolkit).
-#   - Models are persisted in the named volume, so you only download once.
+# This deliberately does not mount the host Docker socket. The CoWeb interface,
+# project storage, model connection, and editing work, but generated static, PHP,
+# and Node Docker runtimes are unavailable in this compose mode. For the complete
+# runtime experience, start CoWeb on the host with `npm start` and keep Docker
+# Desktop or Docker Engine running.
 services:
   coweb:
     build: .
     image: coweb:local
     ports:
-      - "4321:4321"
+      - "127.0.0.1:4321:4321"
+    environment:
+      HOST: 0.0.0.0
+      NO_OPEN: "1"
+      COWEB_PROJECTS_DIR: /data/projects
+    volumes:
+      - coweb-projects:/data/projects
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,noexec,nosuid
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     restart: unless-stopped
     depends_on:
       - ollama
@@ -22,21 +31,15 @@ services:
   ollama:
     image: ollama/ollama:latest
     environment:
-      # Let the browser-based app call this Ollama.
       OLLAMA_ORIGINS: "*"
     ports:
-      - "11434:11434"
+      - "127.0.0.1:11434:11434"
     volumes:
       - ollama-models:/root/.ollama
     restart: unless-stopped
-    # Uncomment for NVIDIA GPU acceleration:
-    # deploy:
-    #   resources:
-    #     reservations:
-    #       devices:
-    #         - driver: nvidia
-    #           count: all
-    #           capabilities: [gpu]
+    # NVIDIA users can add the Docker Compose GPU device reservation supported by
+    # their Docker and NVIDIA Container Toolkit versions.
 
 volumes:
+  coweb-projects:
   ollama-models:

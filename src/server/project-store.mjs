@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rm, rmdir, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 
 const META_DIR = '.coweb';
@@ -194,6 +194,19 @@ export class ProjectStore {
 
   async init() {
     await mkdir(this.root, { recursive: true });
+    await mkdir(join(this.root, META_DIR, 'projects'), { recursive: true });
+    await mkdir(join(this.root, META_DIR, 'runtime'), { recursive: true });
+  }
+
+  metadataPath(id) {
+    this.projectDir(id);
+    return join(this.root, META_DIR, 'projects', `${id}.json`);
+  }
+
+  runtimeConfigPath(id, filename = 'gateway.conf') {
+    this.projectDir(id);
+    const clean = basename(String(filename || 'gateway.conf'));
+    return join(this.root, META_DIR, 'runtime', `${id}-${clean}`);
   }
 
   projectDir(id) {
@@ -231,7 +244,7 @@ export class ProjectStore {
       updatedAt: now,
     };
 
-    await mkdir(join(project, META_DIR), { recursive: true });
+    await mkdir(project, { recursive: true });
     for (const [path, content] of Object.entries(template.files)) {
       const target = this.safeFilePath(id, path);
       await mkdir(dirname(target), { recursive: true });
@@ -242,14 +255,25 @@ export class ProjectStore {
   }
 
   async writeMetadata(metadata) {
-    const project = this.projectDir(metadata.id);
-    await mkdir(join(project, META_DIR), { recursive: true });
-    await writeFile(join(project, META_DIR, META_FILE), JSON.stringify(metadata, null, 2) + '\n', 'utf8');
+    await this.init();
+    await writeFile(this.metadataPath(metadata.id), JSON.stringify(metadata, null, 2) + '\n', 'utf8');
   }
 
   async getProject(id) {
-    const raw = await readFile(join(this.projectDir(id), META_DIR, META_FILE), 'utf8');
-    return JSON.parse(raw);
+    try {
+      return JSON.parse(await readFile(this.metadataPath(id), 'utf8'));
+    } catch (error) {
+      const legacyDir = join(this.projectDir(id), META_DIR);
+      try {
+        const metadata = JSON.parse(await readFile(join(legacyDir, META_FILE), 'utf8'));
+        await this.writeMetadata(metadata);
+        await rm(join(legacyDir, META_FILE), { force: true });
+        await rmdir(legacyDir).catch(() => {});
+        return metadata;
+      } catch {
+        throw error;
+      }
+    }
   }
 
   async updateProject(id, patch = {}) {
@@ -289,7 +313,7 @@ export class ProjectStore {
       const entries = await readdir(dir, { withFileTypes: true });
       for (const entry of entries) {
         if (files.length >= MAX_PROJECT_FILES) break;
-        if (entry.name === META_DIR || entry.name === 'node_modules' || entry.name === '.git') continue;
+        if ([META_DIR, 'node_modules', '.next', '.svelte-kit', '.nuxt', '.git'].includes(entry.name)) continue;
         const full = join(dir, entry.name);
         if (entry.isDirectory()) await walk(full);
         else if (entry.isFile()) {

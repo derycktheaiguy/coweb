@@ -1,5 +1,5 @@
 /* ============================================================================
-   CoWeb v0.1 — the harness. Single-page, zero-build, local-first.
+   CoWeb v0.2 - integrated, zero-build, local-first workspace.
    No framework. No bundler. Speaks the OpenAI-compatible API to any provider.
    ========================================================================== */
 'use strict';
@@ -9,12 +9,14 @@
 ---------------------------------------------------------------------------- */
 const LS_KEY = 'coweb.config.v1';
 const LS_THEME = 'coweb.theme';
+const LS_PROJECT = 'coweb.lastProject';
 
 const DEFAULT_CONFIG = {
   mode: 'easy',
-  provider: 'ollama',            // ollama | openrouter | custom
+  provider: 'ollama',            // ollama | openrouter | custom | cli
   baseUrl: 'http://localhost:11434/v1',
   apiKey: '',
+  cliAgent: 'codex',
   oauthConnected: false,         // true when the key came from an OAuth sign-in
   layers: {
     // model gets auto-filled after a model list loads
@@ -32,6 +34,14 @@ let config = loadConfig();
 let availableModels = [];          // [{id}]
 let messages = [];                 // chat history {role, content}
 let currentHTML = '';              // the site being built
+let workspaceMode = false;         // true when connected to the local CoWeb server APIs
+let workspaceHealth = null;
+let projects = [];
+let currentProject = null;
+let projectFiles = [];
+let projectFileCache = new Map();
+let currentFilePath = '';
+let runtimeState = null;
 let assets = [];                   // {id, name, dataUrl}
 let checkpoints = [];              // {id, ts, label, html}
 let selection = null;              // {selector, tag}
@@ -88,6 +98,257 @@ function toggleTheme() {
 applyTheme(localStorage.getItem(LS_THEME) || 'dark');
 
 /* ----------------------------------------------------------------------------
+   Local project workspace + Docker runtimes
+---------------------------------------------------------------------------- */
+async function workspaceRequest(path, options = {}) {
+  const headers = { ...(options.headers || {}) };
+  if (options.body !== undefined && !headers['Content-Type']) headers['Content-Type'] = 'application/json';
+  const res = await fetch(path, { ...options, headers });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `Workspace API ${res.status}`);
+  return data;
+}
+
+function setWorkspaceControls(on) {
+  ['projectSelect', 'newProjectBtn', 'runtimeSelect', 'runProjectBtn', 'stopProjectBtn', 'fileSelect', 'newFileBtn', 'refreshLogs']
+    .forEach((id) => { if ($(id)) $(id).disabled = !on; });
+}
+
+function renderProjectOptions() {
+  const select = $('projectSelect');
+  select.innerHTML = projects.map((project) =>
+    `<option value="${escapeAttr(project.id)}">${escapeHtml(project.name)}</option>`
+  ).join('');
+  if (currentProject) select.value = currentProject.id;
+}
+
+function primaryProjectFile(files = projectFiles) {
+  const preferred = ['index.html', 'index.php', 'src/App.jsx', 'src/App.tsx', 'src/main.js', 'app.js', 'server.js', 'package.json'];
+  for (const path of preferred) if (files.some((file) => file.path === path && file.text)) return path;
+  return files.find((file) => file.text)?.path || '';
+}
+
+function renderFileOptions(preferredPath = currentFilePath) {
+  const select = $('fileSelect');
+  const textFiles = projectFiles.filter((file) => file.text);
+  select.innerHTML = textFiles.length
+    ? textFiles.map((file) => `<option value="${escapeAttr(file.path)}">${escapeHtml(file.path)}</option>`).join('')
+    : '<option value="">No editable files</option>';
+  const next = textFiles.some((file) => file.path === preferredPath) ? preferredPath : primaryProjectFile(textFiles);
+  currentFilePath = next;
+  select.value = next;
+}
+
+function setRuntimeState(next) {
+  runtimeState = next || { status: 'stopped' };
+  const pill = $('runtimePill');
+  pill.className = 'runtime-pill';
+  if (runtimeState.status === 'running') pill.classList.add('running');
+  if (runtimeState.status === 'unavailable' || runtimeState.status === 'error' || runtimeState.status === 'exited') pill.classList.add('error');
+  const label = runtimeState.status === 'unavailable'
+    ? 'Docker not running'
+    : `${runtimeState.runtime || currentProject?.runtime || 'auto'} · ${runtimeState.status || 'stopped'}`;
+  pill.textContent = label;
+  $('runProjectBtn').disabled = !workspaceMode || !currentProject || runtimeState.status === 'running';
+  $('stopProjectBtn').disabled = !workspaceMode || !currentProject || runtimeState.status !== 'running';
+}
+
+function showRuntimePreview(runtime = runtimeState, bustCache = false) {
+  if (!runtime?.previewUrl) return;
+  $('emptyState').style.display = 'none';
+  $('renderStatus').style.display = 'flex';
+  $('rsText').textContent = 'loading runtime…';
+  const frame = $('render');
+  frame.removeAttribute('srcdoc');
+  const separator = runtime.previewUrl.includes('?') ? '&' : '?';
+  frame.src = runtime.previewUrl + (bustCache ? `${separator}coweb=${Date.now()}` : '');
+  frame.onload = () => {
+    $('rsText').textContent = 'live';
+    setTimeout(() => { if ($('rsText').textContent === 'live') $('renderStatus').style.display = 'none'; }, 1200);
+  };
+}
+
+async function loadProjectFile(path) {
+  if (!workspaceMode || !currentProject || !path) {
+    currentFilePath = '';
+    $('code').value = '';
+    return;
+  }
+  const data = await workspaceRequest(`/api/projects/${currentProject.id}/file?path=${encodeURIComponent(path)}`);
+  currentFilePath = path;
+  projectFileCache.set(path, data.content);
+  $('fileSelect').value = path;
+  $('code').value = data.content;
+  currentHTML = data.content;
+}
+
+async function loadProject(projectId, preferredFile = '') {
+  const data = await workspaceRequest(`/api/projects/${projectId}`);
+  currentProject = data.project;
+  projectFiles = data.files || [];
+  projectFileCache = new Map();
+  localStorage.setItem(LS_PROJECT, currentProject.id);
+  $('runtimeSelect').value = currentProject.runtime || 'auto';
+  renderProjectOptions();
+  renderFileOptions(preferredFile || primaryProjectFile());
+  if (currentFilePath) await loadProjectFile(currentFilePath);
+  setRuntimeState(data.runtime);
+  if (data.runtime?.status === 'running') showRuntimePreview(data.runtime);
+  else {
+    $('emptyState').style.display = 'flex';
+    $('emptyState').innerHTML = '<div class="big">◐</div><div><b>Your real project renders here.</b></div><div class="hint" style="max-width:360px;">Press Run to start the selected PHP, Node, or static runtime in Docker. Then chat, edit files, and inspect the result without leaving CoWeb.</div>';
+  }
+}
+
+async function createProject() {
+  if (!workspaceMode) return;
+  const name = window.prompt('Project name', 'My CoWeb Project');
+  if (!name?.trim()) return;
+  const selected = $('runtimeSelect').value;
+  const template = selected === 'auto' ? 'static' : selected;
+  const data = await workspaceRequest('/api/projects', {
+    method: 'POST',
+    body: JSON.stringify({ name: name.trim(), template, runtime: selected }),
+  });
+  projects.unshift(data.project);
+  await loadProject(data.project.id);
+  toast(`Created ${data.project.name}`, 'good');
+}
+
+async function saveCurrentFile(options = {}) {
+  if (!workspaceMode || !currentProject || !currentFilePath) return false;
+  const content = $('code').value;
+  await workspaceRequest(`/api/projects/${currentProject.id}/file`, {
+    method: 'PUT',
+    body: JSON.stringify({ path: currentFilePath, content }),
+  });
+  projectFileCache.set(currentFilePath, content);
+  currentHTML = content;
+  if (!options.quiet) toast(`Saved ${currentFilePath}`, 'good');
+  if (runtimeState?.status === 'running') showRuntimePreview(runtimeState, true);
+  return true;
+}
+
+async function createProjectFile() {
+  if (!currentProject) return;
+  const path = window.prompt('New file path', currentProject.runtime === 'php' ? 'page.php' : 'src/new-file.js');
+  if (!path?.trim()) return;
+  await workspaceRequest(`/api/projects/${currentProject.id}/file`, {
+    method: 'PUT',
+    body: JSON.stringify({ path: path.trim(), content: '' }),
+  });
+  const data = await workspaceRequest(`/api/projects/${currentProject.id}/files`);
+  projectFiles = data.files;
+  renderFileOptions(path.trim());
+  await loadProjectFile(path.trim());
+}
+
+async function updateProjectRuntime() {
+  if (!currentProject) return;
+  const runtime = $('runtimeSelect').value;
+  const data = await workspaceRequest(`/api/projects/${currentProject.id}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ runtime }),
+  });
+  currentProject = data.project;
+  projects = projects.map((project) => project.id === currentProject.id ? currentProject : project);
+  renderProjectOptions();
+  setRuntimeState({ ...runtimeState, runtime });
+}
+
+async function runProject(options = {}) {
+  if (!workspaceMode || !currentProject) return null;
+  if (currentFilePath) await saveCurrentFile({ quiet: true });
+  $('runProjectBtn').disabled = true;
+  $('runtimePill').textContent = 'starting container…';
+  try {
+    const data = await workspaceRequest(`/api/projects/${currentProject.id}/runtime/start`, {
+      method: 'POST',
+      body: JSON.stringify({ runtime: $('runtimeSelect').value }),
+    });
+    setRuntimeState(data.runtime);
+    showRuntimePreview(data.runtime, true);
+    await refreshRuntimeLogs();
+    if (!options.quiet) toast(`${data.runtime.runtime} runtime is live`, 'good');
+    return data.runtime;
+  } catch (error) {
+    setRuntimeState({ status: 'error', runtime: $('runtimeSelect').value });
+    $('runtimeLogs').textContent = error.message;
+    toast(error.message, 'bad');
+    return null;
+  }
+}
+
+async function stopProject() {
+  if (!currentProject) return;
+  try {
+    const data = await workspaceRequest(`/api/projects/${currentProject.id}/runtime/stop`, { method: 'POST', body: '{}' });
+    setRuntimeState(data.runtime);
+    $('render').src = 'about:blank';
+    $('emptyState').style.display = 'flex';
+    toast('Runtime stopped', 'good');
+  } catch (error) { toast(error.message, 'bad'); }
+}
+
+async function refreshRuntimeLogs() {
+  if (!workspaceMode || !currentProject) return;
+  try {
+    const data = await workspaceRequest(`/api/projects/${currentProject.id}/runtime/logs?tail=300`);
+    $('runtimeLogs').textContent = data.logs || 'The runtime has not written any output yet.';
+  } catch (error) {
+    $('runtimeLogs').textContent = error.message;
+  }
+}
+
+async function initWorkspace() {
+  if (location.protocol === 'file:') {
+    setWorkspaceControls(false);
+    $('runtimePill').classList.add('error');
+    $('runtimePill').textContent = 'start CoWeb server';
+    $('workspaceHint').textContent = 'Run node server.mjs to enable real projects';
+    return false;
+  }
+  try {
+    workspaceHealth = await workspaceRequest('/api/health');
+    workspaceMode = true;
+    setWorkspaceControls(true);
+    $('workspaceHint').textContent = workspaceHealth.docker.available
+      ? `Docker ${workspaceHealth.docker.version || 'ready'} · isolated local projects`
+      : 'Projects ready · start Docker Desktop to run them';
+    const data = await workspaceRequest('/api/projects');
+    projects = data.projects || [];
+    if (!projects.length) {
+      const created = await workspaceRequest('/api/projects', {
+        method: 'POST',
+        body: JSON.stringify({ name: 'My First CoWeb Project', template: 'static', runtime: 'auto' }),
+      });
+      projects = [created.project];
+    }
+    renderProjectOptions();
+    const last = localStorage.getItem(LS_PROJECT);
+    const selected = projects.some((project) => project.id === last) ? last : projects[0].id;
+    await loadProject(selected);
+    return true;
+  } catch (error) {
+    workspaceMode = false;
+    setWorkspaceControls(false);
+    $('runtimePill').classList.add('error');
+    $('runtimePill').textContent = 'workspace unavailable';
+    $('workspaceHint').textContent = error.message;
+    return false;
+  }
+}
+
+$('projectSelect').onchange = () => loadProject($('projectSelect').value).catch((error) => toast(error.message, 'bad'));
+$('newProjectBtn').onclick = () => createProject().catch((error) => toast(error.message, 'bad'));
+$('runtimeSelect').onchange = () => updateProjectRuntime().catch((error) => toast(error.message, 'bad'));
+$('runProjectBtn').onclick = () => runProject();
+$('stopProjectBtn').onclick = stopProject;
+$('fileSelect').onchange = () => loadProjectFile($('fileSelect').value).catch((error) => toast(error.message, 'bad'));
+$('newFileBtn').onclick = () => createProjectFile().catch((error) => toast(error.message, 'bad'));
+$('refreshLogs').onclick = refreshRuntimeLogs;
+
+/* ----------------------------------------------------------------------------
    Panels + tabs + viewport
 ---------------------------------------------------------------------------- */
 $('toggleLeft').onclick = () => { $('panelLeft').classList.toggle('collapsed'); markToggle('toggleLeft', 'panelLeft'); };
@@ -103,6 +364,7 @@ els('#tabs button').forEach(b => b.onclick = () => {
   b.classList.add('active');
   el(`.tabpage[data-page="${b.dataset.tab}"]`).classList.add('active');
   if (b.dataset.tab === 'tokens') renderTokens();
+  if (b.dataset.tab === 'logs') refreshRuntimeLogs();
 });
 
 els('#viewportSeg button').forEach(b => b.onclick = () => {
@@ -118,6 +380,7 @@ const PROVIDER_PRESETS = {
   ollama:     { baseUrl: 'http://localhost:11434/v1', key: false, desc: 'Auto-detects Ollama on localhost:11434. Zero key, works offline.' },
   openrouter: { baseUrl: 'https://openrouter.ai/api/v1', key: true, desc: 'One key unlocks the full OpenRouter catalog for every layer.' },
   custom:     { baseUrl: '', key: true, desc: 'Point CoWeb at any OpenAI-compatible endpoint. Base URL + key + model.' },
+  cli:        { baseUrl: '', key: false, desc: 'Use a logged-in Codex or Claude Code CLI on this computer. No API key is stored in CoWeb.' },
 };
 
 function openSettings() { syncSettingsUI(); $('settingsOverlay').classList.add('show'); }
@@ -133,6 +396,7 @@ els('#providerToggle button').forEach(b => b.onclick = () => {
   config.provider = b.dataset.p;
   const preset = PROVIDER_PRESETS[config.provider];
   config.baseUrl = preset.baseUrl;
+  if (config.provider === 'cli') config.mode = 'easy';
   syncSettingsUI();
 });
 
@@ -143,7 +407,10 @@ function syncSettingsUI() {
   $('providerDesc').textContent = preset.desc;
   $('baseUrl').value = config.baseUrl;
   $('apiKey').value = config.apiKey;
+  $('baseUrlField').style.display = config.provider === 'cli' ? 'none' : 'flex';
   $('apiKeyField').style.display = preset.key ? 'flex' : 'none';
+  $('cliField').style.display = config.provider === 'cli' ? 'flex' : 'none';
+  $('cliAgent').value = config.cliAgent || 'codex';
   // OAuth is offered for OpenRouter (the provider that supports a public PKCE flow).
   const showOauth = config.provider === 'openrouter';
   $('oauthField').style.display = showOauth ? 'flex' : 'none';
@@ -240,6 +507,7 @@ function handleOAuthCallback() {
 
 $('baseUrl').oninput = (e) => config.baseUrl = e.target.value.trim();
 $('apiKey').oninput = (e) => config.apiKey = e.target.value.trim();
+$('cliAgent').onchange = (e) => config.cliAgent = e.target.value;
 $('oauthConnect').onclick = startOpenRouterOAuth;
 
 function renderLayerGrid() {
@@ -295,6 +563,23 @@ async function loadModels() {
   return list;
 }
 
+async function loadCliAgents() {
+  const res = await fetch('/cli/status', { headers: { Accept: 'application/json' } });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.enabled) throw new Error(data.error || 'Local CLI bridge is disabled. Restart CoWeb with COWEB_CLI=1.');
+  availableModels = Object.entries(data.agents || {})
+    .filter(([, agent]) => agent.available)
+    .map(([id, agent]) => ({ id, label: agent.label }));
+  if (!availableModels.length) throw new Error('No supported agent CLI was found. Install and sign in to Codex or Claude Code first.');
+  if (!availableModels.some((agent) => agent.id === config.cliAgent)) config.cliAgent = availableModels[0].id;
+  $('cliAgent').innerHTML = availableModels.map((agent) =>
+    `<option value="${escapeAttr(agent.id)}">${escapeHtml(agent.label)}</option>`
+  ).join('');
+  $('cliAgent').value = config.cliAgent;
+  populateModelOverride();
+  return availableModels;
+}
+
 // Fill the per-turn "force a specific model" dropdown in the composer.
 function populateModelOverride() {
   const sel = $('modelOverride');
@@ -337,11 +622,13 @@ $('testConn').onclick = async () => {
   const status = $('connStatus');
   status.style.display = 'block';
   status.className = 'status-line';
-  status.innerHTML = '<span class="spin"></span> Connecting to ' + config.baseUrl + ' ...';
+  status.innerHTML = '<span class="spin"></span> ' + (config.provider === 'cli' ? 'Checking local agent CLIs ...' : 'Connecting to ' + config.baseUrl + ' ...');
   try {
-    const list = await loadModels();
+    const list = config.provider === 'cli' ? await loadCliAgents() : await loadModels();
     status.className = 'status-line ok';
-    status.textContent = `Connected. ${list.length} model(s) available. Layers auto-assigned.`;
+    status.textContent = config.provider === 'cli'
+      ? `Ready. ${list.length} logged-in agent CLI(s) available.`
+      : `Connected. ${list.length} model(s) available. Layers auto-assigned.`;
     setConnected(true);
     if (config.mode === 'advanced') renderLayerGrid();
   } catch (e) {
@@ -353,7 +640,9 @@ $('testConn').onclick = async () => {
 
 function failHelp(e) {
   let msg = 'Connection failed: ' + e.message + '. ';
-  if (config.provider === 'ollama') {
+  if (config.provider === 'cli') {
+    msg += 'Set <code>COWEB_CLI=1</code> before starting CoWeb, then confirm Codex or Claude Code is installed and logged in.';
+  } else if (config.provider === 'ollama') {
     msg += 'Is Ollama running? If the browser is blocked by CORS, set <code>OLLAMA_ORIGINS=*</code> and restart Ollama (run scripts/setup).';
   } else if (!config.apiKey) {
     msg += 'This provider needs an API key.';
@@ -367,6 +656,7 @@ function setConnected(ok, layerLabel) {
   if (layerLabel) $('hudLayer').textContent = layerLabel;
 }
 function providerLabel() {
+  if (config.provider === 'cli') return 'Local CLI · ' + (config.cliAgent || 'agent');
   const m = config.layers.reasoning.model || '(no model)';
   return ({ ollama: 'Ollama', openrouter: 'OpenRouter', custom: 'Custom' }[config.provider]) + ' · ' + m;
 }
@@ -409,7 +699,7 @@ function classifyLayer(text) {
   const manual = $('routeSel').value;
   if (manual !== 'auto') return manual;
   const t = text.toLowerCase();
-  const hasSite = currentHTML.trim().length > 0;
+  const hasSite = workspaceMode ? projectFiles.length > 0 : currentHTML.trim().length > 0;
   if (!hasSite) return 'reasoning';                 // first build is a full generation
   const editVerbs = /(change|make|set|move|increase|decrease|smaller|bigger|color|colour|padding|margin|font|align|swap|replace|rename|shrink|grow|tweak|adjust|fix the|remove|hide|show|bold|center|round)/;
   const bigVerbs = /(rebuild|redesign|add (a|an) (page|section|feature)|full|entire|from scratch|whole|convert to|migrate)/;
@@ -422,27 +712,47 @@ function classifyLayer(text) {
    System prompts
 ---------------------------------------------------------------------------- */
 function systemFor(layer) {
-  const base = `You are CoWeb, an elite web engineer inside a live-render harness.
+  const directCli = config.provider === 'cli';
+  const outputRules = directCli
+    ? `- You are running inside the active project directory. Inspect and edit the real files directly with your local coding tools.
+- Do not merely describe changes or return file blocks. Make the changes, validate them when practical, then reply with a concise summary.
+- Never read or write outside the active project. Never access .coweb metadata, Docker sockets, credentials, or unrelated user files.`
+    : `- Return ONLY files you create or change. Use this exact format for every file:
+<<<FILE:path/to/file.ext>>>
+complete file contents
+<<<END FILE>>>
+- Do not put markdown fences, explanations, or commentary around the file blocks.
+- Preserve unchanged files. For a small edit, return only the files that need changes.`;
+  const workspaceBase = `You are CoWeb, an elite application engineer inside a persistent live-build workspace.
+RULES:
+- Work in the user's real multi-file project. The active runtime is ${currentProject?.runtime || 'auto'} and may be static HTML/CSS/JS, PHP, or Node.js.
+${outputRules}
+- Use relative project paths. Never write outside the project and never return .coweb metadata, Docker socket access, privileged containers, or host commands.
+- It must render and run with zero errors. No dead imports, undefined functions, placeholder TODOs, or fake backends.
+- Separate HTML, CSS, browser JavaScript, server code, and configuration when that is appropriate for the selected stack.
+- Use modern, attractive, responsive design. Respect any theme/colors the user asks for exactly.
+- Prefer CSS custom properties in :root for colors, spacing, and fonts so they can be tuned.`;
+  const legacyBase = `You are CoWeb, an elite web engineer inside a live-render harness.
 RULES:
 - Output ONE complete, self-contained HTML document, nothing else.
 - Wrap it in a single \`\`\`html code fence.
 - No explanations before or after the fence.
-- Everything inline: <style> in <head>, <script> before </body>. You may load libraries from a CDN (Three.js, Chart.js, Google Fonts).
-- It must render and run with zero errors on first load. No dead imports, no undefined functions, no placeholder TODOs.
-- Use modern, attractive, responsive design. Respect any theme/colors the user asks for exactly.
-- Prefer CSS custom properties in :root for colors, spacing, and fonts so they can be tuned.`;
+- Everything inline: <style> in <head>, <script> before </body>.
+- It must render and run with zero errors on first load.
+- Use modern, attractive, responsive design and CSS custom properties.`;
+  const base = workspaceMode && currentProject ? workspaceBase : legacyBase;
   let sys = base;
   if (layer === 'nano') {
     sys += `
-You are in NANO edit mode. The user wants a small, targeted change to the CURRENT document.
-Preserve everything else exactly. Return the FULL updated document (still one html fence).`;
+You are in NANO edit mode. The user wants a small, targeted change to the CURRENT project.
+Preserve everything else exactly. ${directCli ? 'Edit only the files required for this change.' : 'Return only the complete changed file or files.'}`;
   } else if (layer === 'director') {
     sys += `
-You are in DIRECTOR mode. Think about structure and hierarchy first, then output the full document.`;
+You are in DIRECTOR mode. Think about structure and hierarchy first, then ${directCli ? 'implement the plan in the project.' : 'output the complete changed files.'}`;
   } else if (layer === 'writer') {
     sys += `
 You are in WRITER mode. Focus on high-quality, on-brand copy: headlines, body text, and calls to action.
-Weave the copy into the existing document structure and return the FULL updated document (still one html fence).`;
+Weave the copy into the existing project structure and ${directCli ? 'edit only the necessary files.' : 'return only the complete changed files.'}`;
   }
   const skills = activeSkillPrompts();
   if (skills) {
@@ -558,7 +868,10 @@ async function send(userText, opts = {}) {
   if (streaming) { stopStreaming(); return; }
   userText = (userText ?? $('input').value).trim();
   if (!userText && !opts.heal) return;
-  if (!config.layers.reasoning.model && !availableModels.length) {
+  if (config.provider === 'cli' && !workspaceMode) {
+    toast('Local CLI mode needs the CoWeb server', 'bad'); return;
+  }
+  if (config.provider !== 'cli' && !config.layers.reasoning.model && !availableModels.length) {
     toast('Connect a model first (Settings)', 'bad'); openSettings(); return;
   }
 
@@ -567,13 +880,15 @@ async function send(userText, opts = {}) {
     let shown = userText;
     if (selection) shown += `  ⟶ (target: ${selection.selector})`;
     addMsg('user', shown);
-    messages.push({ role: 'user', content: buildUserContent(userText) });
+    messages.push({ role: 'user', content: await buildUserContent(userText) });
   }
 
   const layer = opts.layer || classifyLayer(userText);
   // Per-turn specific-model override wins over the role's configured model.
   const override = !opts.heal ? ($('modelOverride').value || '') : '';
-  const model = override || config.layers[layer].model || config.layers.reasoning.model || availableModels[0]?.id;
+  const model = config.provider === 'cli'
+    ? (override || config.cliAgent || availableModels[0]?.id || 'codex')
+    : (override || config.layers[layer].model || config.layers.reasoning.model || availableModels[0]?.id);
   $('hudLayer').textContent = layer;
   setConnected(true, layer);
 
@@ -591,6 +906,30 @@ async function send(userText, opts = {}) {
   let tok = 0;
 
   try {
+    if (config.provider === 'cli') {
+      const res = await fetch('/cli/run', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ agent: model, projectId: currentProject.id, prompt: formatCliPrompt(reqMessages) }),
+        signal: abortCtrl.signal,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) throw new Error(data.error || `CLI request failed (${res.status})`);
+      raw = data.content || '';
+      tok = Math.ceil(raw.length / 4);
+      $('hudTokens').textContent = tok;
+      const generatedFiles = extractProjectFiles(raw);
+      if (generatedFiles.length) {
+        await applyGeneratedFiles(generatedFiles);
+        bubble.textContent = summarizeProjectFiles(generatedFiles);
+      } else {
+        await refreshProjectAfterCli();
+        bubble.textContent = raw || 'Agent completed the project update.';
+      }
+      messages.push({ role: 'assistant', content: raw || 'Project files updated directly.' });
+      if (!opts.heal) healAttempts = 0;
+      return;
+    }
     const res = await fetch(apiUrl('/chat/completions'), {
       method: 'POST',
       headers: apiHeaders(),
@@ -612,16 +951,26 @@ async function send(userText, opts = {}) {
       bubble.textContent = preview.slice(-1400) || '…';
       $('hudTokens').textContent = tok;
       $('hudMs').textContent = Math.round(performance.now() - t0);
-      const partial = extractHTML(raw);
+      const partialFiles = workspaceMode ? extractProjectFiles(raw) : [];
+      const partial = workspaceMode ? partialFiles.at(-1)?.content : extractHTML(raw);
       if (partial && partial.length > 40) { $('code').value = partial; }
       $('chat').scrollTop = $('chat').scrollHeight;
     }
 
+    let generatedFiles = workspaceMode ? extractProjectFiles(raw) : [];
     const html = extractHTML(raw) || (looksLikeHTML(raw) ? raw : '');
-    if (!html) {
+    if (workspaceMode && !generatedFiles.length && html) {
+      generatedFiles = [{ path: currentFilePath?.endsWith('.html') ? currentFilePath : 'index.html', content: html }];
+    }
+    if (workspaceMode && generatedFiles.length) {
+      await applyGeneratedFiles(generatedFiles);
+      bubble.textContent = summarizeProjectFiles(generatedFiles);
+      messages.push({ role: 'assistant', content: raw });
+      if (!opts.heal) healAttempts = 0;
+    } else if (!html) {
       bubble.textContent = stripThinking(raw) || '(no output)';
       messages.push({ role: 'assistant', content: raw });
-      toast('Model returned no HTML document', 'bad');
+      toast(workspaceMode ? 'Model returned no project files' : 'Model returned no HTML document', 'bad');
     } else {
       bubble.textContent = summarize(stripThinking(raw), html);
       messages.push({ role: 'assistant', content: '```html\n' + html + '\n```' });
@@ -641,7 +990,22 @@ async function send(userText, opts = {}) {
   }
 }
 
-function buildUserContent(text) {
+function formatCliPrompt(reqMessages) {
+  return reqMessages.map((message) => `${message.role.toUpperCase()}:\n${message.content}`).join('\n\n');
+}
+
+async function refreshProjectAfterCli() {
+  const listing = await workspaceRequest(`/api/projects/${currentProject.id}/files`);
+  projectFiles = listing.files || [];
+  projectFileCache.clear();
+  renderFileOptions(currentFilePath);
+  if (currentFilePath) await loadProjectFile(currentFilePath);
+  snapshot(`Local agent · ${config.cliAgent || 'CLI'}`);
+  if (runtimeState?.status === 'running') showRuntimePreview(runtimeState, true);
+  else if (workspaceHealth?.docker?.available) await runProject({ quiet: true });
+}
+
+async function buildUserContent(text) {
   let c = text;
   if (selection) {
     c = `The user selected this element in the live render:\n- selector: ${selection.selector}\n- tag: <${selection.tag}>${selection.classes ? '\n- classes: ' + selection.classes : ''}${selection.text ? '\n- text: "' + selection.text.slice(0, 80) + '"' : ''}\n\nApply this change to that element (and only what is necessary): ${text}`;
@@ -649,6 +1013,27 @@ function buildUserContent(text) {
   if (assets.length) {
     c += `\n\nAvailable image assets you may reference by these exact data URLs:\n` +
       assets.map(a => `- ${a.name}: ${a.dataUrl.slice(0, 64)}... (use the full data URL you were given)`).join('\n');
+  }
+  if (workspaceMode && currentProject) {
+    c += `\n\nCURRENT PROJECT: ${currentProject.name}\nRequested runtime: ${currentProject.runtime || 'auto'}\n`;
+    let total = 0;
+    const parts = [];
+    for (const file of projectFiles.filter((item) => item.text)) {
+      if (total >= 120000) break;
+      let content = projectFileCache.get(file.path);
+      if (content === undefined) {
+        try {
+          const data = await workspaceRequest(`/api/projects/${currentProject.id}/file?path=${encodeURIComponent(file.path)}`);
+          content = data.content;
+          projectFileCache.set(file.path, content);
+        } catch { continue; }
+      }
+      const remaining = 120000 - total;
+      const clipped = content.slice(0, remaining);
+      parts.push(`<file path="${file.path}">\n${clipped}\n</file>`);
+      total += clipped.length;
+    }
+    c += `Existing project files follow. Treat them as the source of truth:\n${parts.join('\n\n')}`;
   }
   return c;
 }
@@ -715,6 +1100,41 @@ function extractHTML(s) {
   return '';
 }
 function looksLikeHTML(s) { return /<(!doctype|html|body)/i.test(s); }
+function extractProjectFiles(raw) {
+  const text = stripThinking(raw);
+  const files = [];
+  const pattern = /<<<FILE:([^>\r\n]+)>>?>\s*\r?\n?([\s\S]*?)<<<END FILE>>>/gi;
+  let match;
+  while ((match = pattern.exec(text))) {
+    const path = match[1].trim().replace(/\\/g, '/').replace(/^\/+/, '');
+    if (!path || path.startsWith('.coweb/') || path === '.coweb' || path.split('/').includes('..')) continue;
+    files.push({ path, content: match[2].replace(/^\r?\n/, '').replace(/\r?\n$/, '') });
+  }
+  return [...new Map(files.map((file) => [file.path, file])).values()];
+}
+
+async function applyGeneratedFiles(files) {
+  if (!workspaceMode || !currentProject) return;
+  await workspaceRequest(`/api/projects/${currentProject.id}/files`, {
+    method: 'PUT',
+    body: JSON.stringify({ files }),
+  });
+  files.forEach((file) => projectFileCache.set(file.path, file.content));
+  const listing = await workspaceRequest(`/api/projects/${currentProject.id}/files`);
+  projectFiles = listing.files || [];
+  const preferred = files.some((file) => file.path === currentFilePath) ? currentFilePath : files[0].path;
+  renderFileOptions(preferred);
+  await loadProjectFile(currentFilePath);
+  snapshot(files.length === 1 ? `AI edit · ${files[0].path}` : `AI build · ${files.length} files`);
+  if (runtimeState?.status === 'running') showRuntimePreview(runtimeState, true);
+  else if (workspaceHealth?.docker?.available) await runProject({ quiet: true });
+}
+
+function summarizeProjectFiles(files) {
+  const bytes = files.reduce((sum, file) => sum + file.content.length, 0);
+  const names = files.slice(0, 4).map((file) => file.path).join(', ');
+  return `✓ Updated ${files.length} project file${files.length === 1 ? '' : 's'} (${(bytes / 1024).toFixed(1)} KB): ${names}${files.length > 4 ? ', …' : ''}`;
+}
 function summarize(text, html) {
   const clean = text.replace(/```[\s\S]*?```/g, '').trim();
   const bytes = (html.length / 1024).toFixed(1);
@@ -773,9 +1193,14 @@ function cowebBridge() {
     picking = false;
   }, true);
   window.addEventListener('message', (e) => {
+    if (e.source !== parent) return;
     if (e.data && e.data.__cowebCmd === 'pick') { picking = true; }
     if (e.data && e.data.__cowebCmd === 'token') {
-      document.documentElement.style.setProperty(e.data.name, e.data.value);
+      const name = String(e.data.name || '');
+      const value = String(e.data.value || '');
+      if (name.startsWith('--') && name.length <= 100 && value.length <= 1000) {
+        document.documentElement.style.setProperty(name, value);
+      }
     }
   });
   send({ type: 'ready' });
@@ -802,10 +1227,12 @@ function render(html) {
 
 // messages coming back from the render
 window.addEventListener('message', (e) => {
+  if (e.source !== $('render').contentWindow) return;
   const d = e.data;
   if (!d || !d.__coweb) return;
   if (d.type === 'error' || d.type === 'console') handleRenderError(d);
   if (d.type === 'pick') applyPick(d);
+  if (d.type === 'audit' && Array.isArray(d.checks)) renderAuditResults(d.checks);
 });
 
 let errorBuffer = [];
@@ -819,15 +1246,18 @@ function handleRenderError(d) {
   // debounce: collect a burst of errors, then optionally self-heal once
   errorTimer = setTimeout(() => {
     const errs = [...new Set(errorBuffer)]; errorBuffer = [];
-    if ($('healToggle').checked && !streaming && currentHTML && healAttempts < MAX_HEAL) {
+    if ($('healToggle').checked && !streaming && (workspaceMode ? !!currentProject : !!currentHTML) && healAttempts < MAX_HEAL) {
       healAttempts++;
       addMsg('system', `Render error detected. Self-healing (attempt ${healAttempts}/${MAX_HEAL})…`);
-      const prompt = `The document you produced throws these errors at runtime:\n${errs.map(e => '- ' + e).join('\n')}\nFix the root cause and return the full corrected document.`;
+      const prompt = workspaceMode
+        ? `The running project throws these errors:\n${errs.map(e => '- ' + e).join('\n')}\nFix the root cause. Return only the complete project files that must change.`
+        : `The document you produced throws these errors at runtime:\n${errs.map(e => '- ' + e).join('\n')}\nFix the root cause and return the full corrected document.`;
       messages.push({ role: 'user', content: prompt });
       send('', { heal: true, layer: 'reasoning' });
     } else {
       toast('Render error: ' + errs[0], 'bad');
     }
+    if (workspaceMode) refreshRuntimeLogs();
   }, 500);
 }
 
@@ -890,6 +1320,7 @@ function updateToken(name, value) {
   // persist into code so export keeps it
   currentHTML = currentHTML.replace(new RegExp('(' + name.replace(/[-]/g, '\\-') + '\\s*:\\s*)([^;]+)(;)'), `$1${value}$3`);
   $('code').value = currentHTML;
+  if (workspaceMode) saveCurrentFile({ quiet: true }).catch((error) => toast(error.message, 'bad'));
 }
 function toHex(v) {
   v = v.trim();
@@ -903,7 +1334,9 @@ function toHex(v) {
    Checkpoints / time travel
 ---------------------------------------------------------------------------- */
 function snapshot(label) {
-  checkpoints.unshift({ id: Date.now(), ts: new Date(), label, html: currentHTML });
+  checkpoints.unshift(workspaceMode
+    ? { id: Date.now(), ts: new Date(), label, path: currentFilePath, content: $('code').value }
+    : { id: Date.now(), ts: new Date(), label, html: currentHTML });
   if (checkpoints.length > 40) checkpoints.pop();
   renderCheckpoints();
 }
@@ -913,10 +1346,22 @@ function renderCheckpoints() {
   list.innerHTML = '';
   checkpoints.forEach((c, i) => {
     const row = document.createElement('div'); row.className = 'cp';
-    row.innerHTML = `<div class="meta"><b>${c.label}</b><span>${c.ts.toLocaleTimeString()} · ${(c.html.length/1024).toFixed(1)} KB</span></div>`;
+    const content = c.content ?? c.html ?? '';
+    row.innerHTML = `<div class="meta"><b>${c.label}</b><span>${c.ts.toLocaleTimeString()} · ${(content.length/1024).toFixed(1)} KB${c.path ? ' · ' + escapeHtml(c.path) : ''}</span></div>`;
     const revert = document.createElement('button'); revert.className = 'btn'; revert.textContent = i === 0 ? 'current' : 'revert';
     revert.disabled = i === 0;
-    revert.onclick = () => { currentHTML = c.html; $('code').value = c.html; render(c.html); toast('Reverted to: ' + c.label); };
+    revert.onclick = async () => {
+      if (workspaceMode && c.path) {
+        await workspaceRequest(`/api/projects/${currentProject.id}/file`, { method: 'PUT', body: JSON.stringify({ path: c.path, content: c.content }) });
+        if (!projectFiles.some((file) => file.path === c.path)) projectFiles.push({ path: c.path, size: c.content.length, text: true });
+        renderFileOptions(c.path);
+        await loadProjectFile(c.path);
+        if (runtimeState?.status === 'running') showRuntimePreview(runtimeState, true);
+      } else {
+        currentHTML = c.html; $('code').value = c.html; render(c.html);
+      }
+      toast('Reverted to: ' + c.label);
+    };
     row.appendChild(revert);
     list.appendChild(row);
   });
@@ -927,6 +1372,11 @@ function renderCheckpoints() {
 ---------------------------------------------------------------------------- */
 $('runAudit').onclick = runAudit;
 function runAudit() {
+  if (workspaceMode && runtimeState?.status === 'running') {
+    $('auditScore').textContent = '…';
+    $('render').contentWindow.postMessage({ __cowebCmd: 'audit' }, '*');
+    return;
+  }
   const doc = $('render').contentDocument;
   if (!doc) { toast('Nothing to audit yet', 'bad'); return; }
   const checks = [];
@@ -951,6 +1401,10 @@ function runAudit() {
   const emptyLinks = links.filter(a => !a.textContent.trim() && !a.querySelector('img'));
   add(emptyLinks.length === 0, 'Links have text', emptyLinks.length + ' empty');
 
+  renderAuditResults(checks);
+}
+
+function renderAuditResults(checks) {
   const passed = checks.filter(c => c.ok).length;
   const score = Math.round((passed / checks.length) * 100);
   $('auditScore').textContent = score;
@@ -1022,8 +1476,12 @@ $('genImg').onclick = async () => {
 /* ----------------------------------------------------------------------------
    Render toolbar actions
 ---------------------------------------------------------------------------- */
-$('reloadBtn').onclick = () => currentHTML && render(currentHTML);
+$('reloadBtn').onclick = () => {
+  if (workspaceMode && runtimeState?.status === 'running') showRuntimePreview(runtimeState, true);
+  else if (currentHTML) render(currentHTML);
+};
 $('openBtn').onclick = () => {
+  if (workspaceMode && runtimeState?.previewUrl) { window.open(runtimeState.previewUrl, '_blank'); return; }
   if (!currentHTML) return;
   const blob = new Blob([currentHTML], { type: 'text/html' });
   window.open(URL.createObjectURL(blob), '_blank');
@@ -1032,7 +1490,13 @@ $('shotBtn').onclick = screenshot;
 async function screenshot() {
   const frame = $('render');
   const doc = frame.contentDocument;
-  if (!doc) { toast('Nothing to capture', 'bad'); return; }
+  if (!doc) {
+    if (workspaceMode && runtimeState?.previewUrl) {
+      toast('Opening the live runtime so you can use the browser screenshot tool.', 'bad');
+      window.open(runtimeState.previewUrl, '_blank');
+    } else toast('Nothing to capture', 'bad');
+    return;
+  }
   try {
     const w = frame.clientWidth, h = frame.clientHeight;
     const html = doc.documentElement.outerHTML;
@@ -1057,11 +1521,34 @@ function xmlEscapeDoc(html) {
 /* ----------------------------------------------------------------------------
    Code editor actions + export
 ---------------------------------------------------------------------------- */
-$('applyCode').onclick = () => { currentHTML = $('code').value; snapshot('manual edit'); render(currentHTML); };
+$('applyCode').onclick = async () => {
+  if (workspaceMode) {
+    try { await saveCurrentFile(); snapshot(`manual edit · ${currentFilePath}`); }
+    catch (error) { toast(error.message, 'bad'); }
+  } else {
+    currentHTML = $('code').value; snapshot('manual edit'); render(currentHTML);
+  }
+};
 $('copyCode').onclick = () => { navigator.clipboard.writeText($('code').value); toast('Code copied', 'good'); };
 $('exportBtn').onclick = exportZip;
 
-function exportZip() {
+async function exportZip() {
+  if (workspaceMode && currentProject) {
+    const files = [];
+    for (const file of projectFiles.filter((item) => item.text)) {
+      try {
+        const content = projectFileCache.has(file.path)
+          ? projectFileCache.get(file.path)
+          : (await workspaceRequest(`/api/projects/${currentProject.id}/file?path=${encodeURIComponent(file.path)}`)).content;
+        files.push({ name: file.path, data: strToU8(content) });
+      } catch { /* binary and oversized files are skipped by the text editor export */ }
+    }
+    files.push({ name: 'COWEB-README.txt', data: strToU8(`Project: ${currentProject.name}\nRuntime: ${currentProject.runtime}\nBuilt with CoWeb.`) });
+    const zip = makeZip(files);
+    downloadBlob(new Blob([zip], { type: 'application/zip' }), `${currentProject.id}.zip`);
+    toast(`Exported ${files.length - 1} project files`, 'good');
+    return;
+  }
   if (!currentHTML) { toast('Nothing to export', 'bad'); return; }
   const files = [{ name: 'index.html', data: strToU8(currentHTML) }];
   files.push({ name: 'README.txt', data: strToU8('Built with CoWeb — https://github.com/  \nOpen index.html in any browser.') });
@@ -1127,12 +1614,13 @@ $('input').addEventListener('keydown', (e) => {
 const LS_TOUR = 'coweb.tourSeen';
 
 const TOUR_STEPS = [
+  { el: '#workspaceBar', title: 'Your real project', text: 'Choose a project and runtime here. Run static sites, PHP, or Node in Docker without leaving CoWeb.', side: 'bottom' },
   { el: '#hud', title: 'Model status HUD', text: 'Shows your connected model, which layer is working, token count, and latency. Green dot means connected.', side: 'bottom' },
-  { el: '#settingsBtn', title: 'Connect a model', text: 'Open Settings to choose Local Ollama (free, no key), OpenRouter (one key, cloud models), or any Custom API endpoint.', side: 'bottom' },
+  { el: '#settingsBtn', title: 'Connect a model', text: 'Choose Ollama, OpenRouter, any compatible API, or an explicitly enabled local Codex or Claude Code CLI.', side: 'bottom' },
   { el: '#input', title: 'Describe your site', text: 'Type what you want and press Enter. Example: "a neon cyberpunk landing page for a coffee shop". The model builds it.', side: 'top' },
   { el: '#panelCenter', title: 'The live render', text: 'Your site appears here and runs exactly as written. No sandbox stripping styles. Toggle desktop / tablet / mobile up top.', side: 'left' },
   { el: '#pickBtn', title: 'Click-to-edit', text: 'Click Pick, then click any element in the render. Then just say "make that bigger" and CoWeb knows what you mean.', side: 'bottom' },
-  { el: '#tabs', title: 'Code, Tokens, History, Audit', text: 'See the raw code, tune design tokens live, revert to any earlier version, or score accessibility and SEO.', side: 'left' },
+  { el: '#tabs', title: 'Files, logs, history, and audit', text: 'Edit the real project files, watch server output, tune design tokens, revert changes, or score accessibility and SEO.', side: 'left' },
   { el: '#skillsBtn', title: 'Skills', text: 'Toggle expert modules (SEO, design, copywriting, and more). The model applies that expertise automatically. Stack them, or write your own.', side: 'bottom' },
   { el: '#styleBtn', title: 'Signature Style', text: 'Upload screenshots of your past work. A vision model extracts your design DNA so every new build carries your signature look. Store it in your own server.', side: 'bottom' },
   { el: '#healToggle', title: 'Self-healing', text: 'When on, CoWeb catches render errors and asks the model to fix them automatically. If it does not render, it is not done.', side: 'top' },
@@ -1207,17 +1695,21 @@ $('tourSkip').onclick = endTour;
   renderAssets();
   renderSkillChips();
   if (typeof initStyleUI === 'function') initStyleUI();
+  const workspaceReady = await initWorkspace();
   // If we're returning from an OpenRouter OAuth redirect, finish that first.
   if (handleOAuthCallback()) return;
-  addMsg('system', 'Welcome to CoWeb. Detecting a local model…');
+  addMsg('system', workspaceReady
+    ? `Welcome to CoWeb. Project "${currentProject.name}" is open. Detecting a model…`
+    : 'Welcome to CoWeb. Start the local server to enable real projects. Detecting a model…');
   try {
-    await loadModels();
+    if (config.provider === 'cli') await loadCliAgents();
+    else await loadModels();
     setConnected(true);
     saveConfig();
-    addMsg('system', `Connected to ${providerLabel()}. Describe a website to build it. Try: "a neon cyberpunk landing page for a coffee shop".`);
+    addMsg('system', `Connected to ${providerLabel()}. Describe the website or application you want. CoWeb will edit its real project files and keep the live runtime beside this conversation.`);
   } catch (e) {
     setConnected(false);
-    addMsg('system', 'No model connected yet. Open Settings to connect Ollama (local, no key) or paste an OpenRouter key.');
+    addMsg('system', 'No model connected yet. Open Settings to connect Ollama, OpenRouter, a compatible API, or an enabled local agent CLI.');
   }
   // First-time visitors get the tour automatically; afterwards it's on the Help button.
   if (!localStorage.getItem(LS_TOUR)) {

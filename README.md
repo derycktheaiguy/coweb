@@ -1,145 +1,211 @@
 # CoWeb
 
-**Build the web with AI. Together.**
+**Build the web with AI, without leaving the workspace.**
 
-> The harness is the product. The engine is yours.
+CoWeb combines four things in one local interface:
 
-CoWeb is an AI-native web building runtime. You describe a website, any model you
-choose builds it, and it renders **live and unsandboxed** in a true emulator pane.
-Black backgrounds render black. Neon glows glow. Three.js fills the viewport.
-Whatever the model builds runs exactly as intended.
+1. A conversation with the model or coding agent you choose
+2. Durable, multi-file project editing
+3. A real running application beside the conversation
+4. Visual feedback tools such as click-to-edit, responsive viewports, logs, history, and audits
 
-It runs **100% in your browser**, speaks the **OpenAI-compatible API**, and works
-**local-first with Ollama** so you can build with **zero API keys and zero cost**.
-It also connects to **cloud models by API** (OpenRouter or any OpenAI-compatible endpoint).
+The goal is simple: stop switching between an AI terminal, an editor, and a separate browser tab just to see whether a change worked.
 
-> New here? Open the app and take the built-in **guided tour** (Help button), or
-> read the [full Usage Guide](docs/USAGE.md).
+> CoWeb is currently an open source v0.2 preview. Static HTML/CSS/JS, PHP, and Node.js runtimes are implemented. Broader runtime and MCP support remain roadmap work.
 
-<!-- A local model building a page live, with zero cloud cost. -->
-![CoWeb demo](docs/demo.gif)
+## What works now
 
----
+- Real projects stored under `~/.coweb/projects`
+- Static, PHP, and Node.js applications running in Docker
+- React, Vue, Svelte, Vite, Next.js, and similar projects through the Node runtime when their `package.json` provides a development or start script
+- Automatic runtime detection with a manual override
+- Multi-file AI updates and a built-in file editor
+- Live preview, runtime logs, reload, open, and responsive viewport controls
+- Click-to-edit element targeting
+- Accessibility and SEO audit checks against the live page
+- Light and dark themes
+- A first-run guided tour plus a detailed usage guide
+- Local Ollama models with no API key
+- OpenRouter by API key or OAuth PKCE
+- Any OpenAI-compatible API endpoint
+- Opt-in local Codex and Claude Code CLI support for users already signed in through those tools
+- Stackable SEO, AEO, GEO, design, accessibility, copywriting, CRO, performance, 3D, and data visualization skills
+- Custom skill import and export
+- Signature Style profiles extracted from screenshots using a vision model
+- Optional self-hosted Style Server
+
+## Requirements
+
+- [Node.js](https://nodejs.org/) 18 or newer
+- [Docker Desktop](https://www.docker.com/products/docker-desktop/) on Windows or macOS, or Docker Engine on Linux
+- At least one model connection if you want AI generation
+
+Docker is not required to open the interface, but it is required to run real static, PHP, and Node project runtimes.
 
 ## Quick start
 
-### Option A — just open it (fastest)
-Download the repo and open `index.html` in any modern browser. That is the whole app.
+```bash
+git clone <your-future-repository-url>
+cd CoWeb
+npm start
+```
 
-To build with a **local model** (no keys), install [Ollama](https://ollama.com),
-pull a model, and let the browser talk to it:
+CoWeb binds to `127.0.0.1` and opens the printed localhost URL. The default is `http://localhost:4321/`. If that port is already occupied, CoWeb automatically selects the next available port.
+
+Do not open `index.html` directly when using the full workspace. The local server provides project storage, runtime control, preview instrumentation, and optional agent CLI access.
+
+### Install the current checkout globally
 
 ```bash
-ollama pull qwen3.5:2b            # or any model you like
+npm install -g .
+coweb
 ```
 
-Then allow the browser to reach Ollama (one time):
-
-- **Windows:** `powershell -ExecutionPolicy Bypass -File scripts\setup.ps1`
-- **macOS / Linux:** `bash scripts/setup.sh`
-
-These set `OLLAMA_ORIGINS=*` and restart Ollama so the browser can call it.
-
-### Option B — run the tiny server (recommended)
-Gives you a real `http://localhost` origin (needed later for WebContainers) and
-auto-opens your browser. Requires Node 18+.
+Once the package is published, the intended install command is:
 
 ```bash
-node server.mjs
-# → http://localhost:4321/
+npm install -g coweb
+coweb
 ```
 
-### Option C — Docker (isolated, one command)
-Runs CoWeb **and** a bundled Ollama together, models persisted in a volume:
+## Connect a model
+
+Open **Settings** and choose one of these paths.
+
+### Ollama
 
 ```bash
-docker compose up
-# open http://localhost:4321/  →  point LLM config at http://localhost:11434/v1
+ollama pull qwen3.5:2b
 ```
 
----
+CoWeb connects to `http://localhost:11434/v1`. If browser CORS blocks the connection, run:
 
-## What it does (v0.1)
-
-- **Three-panel UI** — chat, live render, code. Collapsible. **Light / dark toggle.**
-- **Any model, any provider** — Ollama (local), OpenRouter, or any OpenAI-compatible
-  endpoint. Models are auto-discovered from the provider's `/models` endpoint.
-  **One-click OAuth** sign-in for OpenRouter (no manual keys).
-- **Six-layer routing** — CoWeb classifies each turn and routes it to the right tier
-  (Director / Vision / Reasoning / Nano / Writer). Short edits go to the fast model,
-  full builds to the strong one. Force a **specific model per turn**, so you can build
-  with your best coder then switch to your best writer. A live HUD shows the layer,
-  token count, and latency.
-- **Skills** — stackable expert modules (SEO, AEO, GEO, Design System, Accessibility,
-  Copywriting, CRO, Performance, 3D, Data Viz). Toggle them on and the model applies
-  that expertise automatically. Write and share your own as JSON.
-- **Signature Style** — upload screenshots of your past work; a vision model extracts
-  your design DNA (palette, type, spacing, mood) into a reusable profile. Turn it on
-  and every new build carries *your* signature look, even for a totally different
-  business. Store profiles in your own [Style Server](style-server/) (Docker).
-- **Self-healing render loop** — runtime errors in the render are captured and fed back
-  to the model, which fixes them automatically. *If it does not render, it is not done.*
-- **Click-to-edit** — click any element in the render; its selector is injected into the
-  next prompt. Say "make that bigger" and the model knows which *that*.
-- **Design tokens panel** — edit `:root` colors/spacing and the render hot-reloads.
-- **Checkpoints / time-travel** — every build and edit is snapshotted; revert anytime.
-- **In-browser audit** — accessibility + SEO checks scored against the live DOM.
-- **Assets** — drag-drop image upload to base64, plus free AI image generation via
-  Pollinations (no key).
-- **Export** — download the project as a `.zip` or copy the code. Zero dependencies.
-
----
-
-## Configuration
-
-CoWeb never hardcodes a provider. Every LLM layer speaks the same three fields:
-
-```
-Base URL    the /chat/completions endpoint (e.g. http://localhost:11434/v1)
-API Key     bearer token (blank for local Ollama)
-Model       the model id exactly as the provider expects it
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\setup.ps1
 ```
 
-That universal connector works with OpenRouter, Anthropic-via-proxy, Groq, Together,
-Fireworks, DeepSeek, xAI, Perplexity, Ollama, LM Studio, llama.cpp, or anything that
-launches next year. Settings persist in `localStorage`. Export/import your whole
-config as JSON.
+On macOS or Linux:
 
----
+```bash
+bash scripts/setup.sh
+```
 
-## Security model (read this)
+Models downloaded from Hugging Face can also be used when they are served through an OpenAI-compatible local runtime such as Ollama, LM Studio, or llama.cpp.
 
-CoWeb renders **AI-generated code**. The protection is the **browser sandbox**: the
-render runs in an `iframe` and cannot touch your filesystem or OS. "Zero restrictions"
-means CoWeb does not strip the model's *design* (styles, scripts, colors), not that
-the code gets OS access.
+### OpenRouter
 
-- The local model only generates text; it executes nothing.
-- For extra isolation, use the **Docker** path, which keeps the toolchain and Ollama
-  in containers.
-- Do not expose the dev server to a public network. It is meant for `localhost`.
+Use either:
 
----
+- An OpenRouter API key
+- **Connect with OpenRouter**, which uses OpenRouter's public OAuth PKCE flow and the user's OpenRouter account credits
 
-## Cross-platform
+### Custom API
 
-One codebase runs on **Windows, macOS, and Linux** — it is a browser app plus a
-zero-dependency Node server. The only OS-specific pieces are the small setup scripts
-(`scripts/setup.ps1` / `scripts/setup.sh`) that enable Ollama CORS and open the app.
+Enter a base URL, API key if required, and model. CoWeb works with OpenAI-compatible services and local servers.
 
----
+### Codex or Claude Code subscription login
+
+CoWeb can call already installed and logged-in agent CLIs. This is how a desktop tool can use a supported vendor CLI login without pretending that a general ChatGPT or Claude web OAuth API exists.
+
+The bridge is intentionally disabled by default because the agent can edit the active project directly.
+
+PowerShell:
+
+```powershell
+$env:COWEB_CLI = "1"
+npm start
+```
+
+Windows Command Prompt:
+
+```bat
+set COWEB_CLI=1
+npm start
+```
+
+macOS or Linux:
+
+```bash
+COWEB_CLI=1 npm start
+```
+
+Then choose **Settings > Local CLI** and select Codex or Claude Code. CoWeb only exposes its strict allowlist and runs the agent in the active project directory.
+
+## Run a project
+
+1. Choose or create a project.
+2. Select **Auto**, **Static**, **PHP**, or **Node**.
+3. Press **Run**.
+4. Edit a file or describe a change in chat.
+5. Watch the same running project update in the center pane.
+
+Node projects use `npm run dev`, `npm start`, `server.js`, or `index.js`, in that order. Declared dependencies are installed into Docker volumes instead of the project directory.
+
+## Security model
+
+Generated applications are untrusted code. CoWeb therefore uses a split control-plane and runtime design.
+
+- The CoWeb server binds to localhost by default.
+- Each project application runs in a separate Docker container.
+- Isolated projects have no normal outbound Docker gateway.
+- A fixed-function Nginx sidecar exposes the project only on an ephemeral `127.0.0.1` port.
+- Project containers use a read-only root filesystem and read-only project mount.
+- Linux capabilities are dropped and `no-new-privileges` is enabled.
+- CPU, memory, PID, and temporary filesystem limits are applied.
+- The Docker socket is never mounted into generated project containers.
+- CoWeb metadata is stored outside the mounted project directory.
+- Node dependency installation uses a separate temporary container with network access, then the application returns to its configured runtime network.
+
+The optional Local CLI mode is a different trust boundary. Codex or Claude Code runs as a host process with the permissions provided by that tool. Only enable it when you trust the selected agent and active project.
+
+Do not expose CoWeb directly to the public internet. It is a local development application, not a multi-tenant hosted service.
+
+## Why the CoWeb control plane runs on the host
+
+Running CoWeb itself inside Docker while asking it to create sibling containers normally requires mounting the Docker socket. That socket is effectively root-equivalent control of the host, so CoWeb does not require or recommend it.
+
+The safest current setup is:
+
+- CoWeb's small Node control plane on localhost
+- Every generated site or application inside its own restricted Docker runtime
+
+The included Docker Compose setup can host the CoWeb interface and Ollama, but project runtime management is unavailable there unless a future restricted Docker API proxy is added.
+
+## Cross-platform strategy
+
+CoWeb uses one repository for Windows, macOS, and Linux. Runtime behavior is normalized through Docker, while the control plane is a dependency-light Node application. Separate operating-system repositories are not needed.
+
+A native desktop shell such as Tauri can be added later without replacing the current project and runtime architecture.
+
+## Documentation
+
+- [Usage guide](docs/USAGE.md)
+- [Architecture and security](docs/ARCHITECTURE.md)
+- [MCP design plan](docs/MCP.md)
+- [Product specification](docs/SPEC.md)
+- [Style Server](style-server/README.md)
+
+## Development
+
+```bash
+npm test
+npm run test:syntax
+npm run test:docker
+```
+
+The unit suite covers project templates, safe file paths, runtime detection, Docker restrictions, gateway configuration, and port detection. `npm run test:docker` starts an isolated temporary CoWeb server and validates static, PHP, and Node applications through the direct gateway and instrumented preview proxy.
 
 ## Roadmap
 
-- **v0.2** WebContainers (React/Vue/Svelte/Next), advanced per-layer config, config presets, [MCP servers](docs/MCP.md)
-- **v0.3** Vision URL-to-design, side-by-side model comparison
-- **v0.4** PHP-WASM, Pyodide, full-stack runtimes
-- **v0.5** Video generation, full media pipeline
-- **v0.6** Knowledge base, SEO/GEO/AEO content, spreadsheet-to-charts
-- **v1.0** Community preset library, one-click deploy, plugin architecture
-
----
+- Local MCP server registry and permissioned tool bridge
+- Python and additional runtime profiles
+- Explicit, reviewed custom Dockerfile support
+- Better binary asset management and project import
+- Git integration and richer multi-file checkpoints
+- Native desktop packaging
+- One-click deployment adapters
+- Community libraries for skills, style profiles, and runtime templates
 
 ## License
 
-MIT. Fork it, extend it, build on it. The harness is open. The engine is yours.
+MIT. Fork it, extend it, and build on it.

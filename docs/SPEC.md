@@ -25,7 +25,7 @@
 15. [Content Intelligence Layer](#content-intelligence-layer)
 16. [Use Cases](#use-cases)
 17. [The Local First Story](#the-local-first-story)
-18. [V0.1 Build Specification](#v01-build-specification)
+18. [V0.2 Build Specification](#v02-build-specification)
 19. [Roadmap](#roadmap)
 20. [Why This Trends](#why-this-trends)
 21. [Architecture Diagram](#architecture-diagram)
@@ -69,7 +69,7 @@ CoWeb is an AI-native web building runtime.
 
 Not a code editor. Not a deploy tool. Not another AI chat interface that generates code you have to copy somewhere else. An execution environment where you describe, generate, render, and tweak websites in real time using any AI model you choose, running anywhere you want, at any price point from zero to frontier.
 
-The render pane is a true emulator, not a sandbox. No design system stripping your styles. No iframe origin policy removing your JavaScript. No forced color scheme overriding your dark background. Black backgrounds render black. Neon glows glow. Three.js fills the viewport. PHP runs via PHP-WASM. Python runs via Pyodide. React boots via WebContainers. Whatever the model builds runs exactly as intended.
+The render pane shows the real application running beside the conversation. No design system rewrites the project's styles, and no static-only preview pretends that server code executed. Black backgrounds render black. Neon glows glow. Three.js fills the viewport. Static sites, PHP, Node.js, and Node-based frameworks run in restricted Docker environments, with broader runtime profiles planned.
 
 The conversation and the render are one continuous loop. You describe a change. The agent streams code updates as diffs. The render hot-reloads. You see the result before the agent finishes the sentence. You say change that. The agent already knows which that because you clicked it.
 
@@ -377,15 +377,16 @@ CoWeb detects the output type the agent produces and boots the appropriate runti
 
 | Output Type | Runtime | Boot Time | Notes |
 |---|---|---|---|
-| HTML, CSS, Vanilla JS | Native blob URL | Instant | Zero overhead, no restrictions |
-| CDN-loaded libraries | Native blob URL | Instant | Three.js, Chart.js, etc. load from CDN |
-| React, Vue, Svelte | WebContainers | ~3 seconds | StackBlitz open API |
-| Next.js | WebContainers | ~5 seconds | Full SSR support |
-| PHP | PHP-WASM | ~2 seconds | Client-side, no server needed |
-| Python, Flask | Pyodide | ~3 seconds | Client-side Python runtime |
-| Node.js backend | WebContainers | ~3 seconds | Full server environment in browser |
-| Full-stack | WebContainers + detection | ~5 seconds | Boots both client and server |
-| Static generators | WebContainers | ~4 seconds | Eleventy, Jekyll, Hugo compatible |
+| HTML, CSS, Vanilla JS | Restricted BusyBox container | Fast | Real HTTP server, multi-file project |
+| CDN-loaded browser libraries | Static or Node container | Fast | Normal browser loading rules apply |
+| React, Vue, Svelte, Vite | Restricted Node container | Seconds | Uses project dev/start script |
+| Next.js and Node SSR | Restricted Node container | Seconds | Server runs on the detected/configured port |
+| PHP | Restricted PHP container | Fast | Real PHP development server |
+| Node.js backend | Restricted Node container | Seconds | Full server process with logs and WebSockets |
+| Python, Flask | Planned runtime profile | TBD | Not implemented in v0.2 |
+| Custom Dockerfile | Planned explicit opt-in | TBD | Requires a stronger permission and review model |
+
+Every generated application is treated as untrusted. Project containers use read-only source mounts and root filesystems, dropped capabilities, `no-new-privileges`, resource limits, internal networking by default, and no Docker socket. A restricted Nginx sidecar publishes only an ephemeral localhost port for the instrumented preview.
 
 ---
 
@@ -507,73 +508,74 @@ V2 specifically strengthens tool calling and function calling behavior. Tool cal
 
 ---
 
-## V0.1 Build Specification
+## V0.2 Build Specification
 
-### What Ships in V0.1
+### What Ships in V0.2
 
-Single HTML file. Self-contained. Opens in any browser. No install. No server. No setup required. This is the first GitHub release.
+A dependency-light local Node control plane, a zero-build browser interface, durable multi-file projects, and restricted Docker runtimes for static, PHP, and Node applications.
 
-### Features Included in V0.1
+### Features Included in V0.2
 
-**UI**
-- Dark professional three-panel layout
-- Chat pane left, render pane center, code view right
-- Collapsible panels
-- Clean typography, no visual clutter
+**Workspace**
+- Three-panel chat, live application, and file/log/audit interface
+- Durable projects under a user-controlled storage root
+- Static, PHP, Node, and Node-framework runtime support
+- Automatic runtime detection and manual override
+- Light and dark themes
+- Guided first-run tour and usage documentation
 
-**Configuration**
-- Easy mode with LLM toggle (OpenRouter, Local Ollama, Custom)
-- Media toggle (Free Pollinations, Pro inference.sh)
-- Key persistence in localStorage
-- Basic preset: All Free (Ollama), Budget (OpenRouter)
+**Models and Agents**
+- Ollama local model discovery
+- OpenRouter API keys and OAuth PKCE
+- Custom OpenAI-compatible endpoints
+- Advanced per-layer model configuration
+- Opt-in local Codex and Claude Code CLI bridge
+- Per-turn role and model override
 
-**Agent Loop**
-- OpenRouter BYOK streaming code generation
-- Ollama local detection and fallback on localhost:11434
-- Reasoning model for full builds
-- Nano model for targeted edits (auto-routed by scope detection)
-- Streamed response with live code view update
+**Build Loop**
+- Multi-file model output parsing and safe project writes
+- Direct project editing by explicitly enabled local coding agents
+- Live runtime reload
+- Runtime logs and readiness checks
+- Click-to-edit context
+- Limited self-healing from runtime errors
 
-**Render Pane**
-- Blob URL iframe with zero restrictions
-- Hot reload on each agent response
-- Desktop and mobile viewport toggle
-- Screenshot to PNG
+**Customization**
+- Built-in and custom stackable skills
+- Skill import and export
+- Signature Style extraction from screenshots
+- Optional self-hosted Style Server
+- Image upload and Pollinations generation
 
-**Assets**
-- Drag-drop image upload to base64
-- Pollinations.ai image generation from chat description
-- Asset sidebar with thumbnail display
-- Click to embed asset anywhere in render
+**Security**
+- Localhost control plane
+- Restricted project containers
+- Internal Docker networking by default
+- Fixed-function localhost gateway sidecar
+- No Docker socket in generated runtimes
+- Project metadata outside the served project tree
 
-**Export**
-- Download complete project as zip
-- Copy code to clipboard
-
-### What V0.1 Does Not Include
-- WebContainers (V0.2)
-- Vision model URL extraction (V0.3)
-- PHP-WASM and Pyodide (V0.4)
-- Video generation (V0.5)
-- Knowledge base and document upload (V0.6)
-- Advanced mode per-layer config (V0.2)
-- Side-by-side comparison mode (V0.3)
+### Not Yet Included
+- Local MCP server registry and permission UI
+- Python and other additional runtime profiles
+- Reviewed custom Dockerfile execution
+- Git-backed history
+- Full binary asset manager and project import
+- Native desktop packaging
+- Deployment adapters
 
 ---
 
 ## Roadmap
 
-### V0.1: The Core Loop
-Single file. Opens in browser. BYOK via OpenRouter. Easy mode config. Ollama local fallback. Reasoning and nano model routing. Prompt in, agent streams, render goes live, tweak via chat, hot-reload. Drag-drop image upload. Pollinations image generation. Export zip. First GitHub commit.
+### V0.2: Integrated Local Workspace
+Durable multi-file projects. Docker-backed static, PHP, Node, and framework runtimes. Live preview gateway and runtime bridge. Advanced per-layer model configuration. Skills. Signature Style. OpenRouter OAuth. Opt-in subscription-backed local agent CLIs.
 
-### V0.2: Runtime and Config Expansion
-WebContainers for React, Vue, Svelte, Next.js. Advanced mode with full per-layer configuration. All four presets. Import and export config JSON. Dynamic model list from provider endpoint.
+### V0.3: Extensibility and Project Depth
+Permissioned local MCP registry and bridge. Project import. Better binary asset handling. Git-backed history. More complete runtime and network settings. Side-by-side model comparison.
 
-### V0.3: Vision and Comparison
-URL-to-design via vision model. Screenshot any live site, get structured design spec. Click-to-inject element context from render pane. Side-by-side model comparison mode. Model evaluation workflow.
-
-### V0.4: Backend Runtimes
-PHP-WASM for PHP rendering. Pyodide for Python and Flask. Node.js via WebContainers. Full-stack project support. Runtime auto-detection.
+### V0.4: Additional Runtimes and Desktop Packaging
+Python and selected additional runtime profiles. Explicit reviewed custom Dockerfile support. Native desktop packaging without changing the runtime protocol.
 
 ### V0.5: Full Media Pipeline
 inference.sh integration for FLUX Pro image generation. Wan 2.5 and Seedance for video. Full asset sidebar with organization. Director auto-trigger for media generation. Video embedding in render.
@@ -660,19 +662,19 @@ A construction veteran with 30 years of blue collar expertise and 4 years of dee
                           ▼
 ┌─────────────────────────────────────────────────────────────────┐
 │                     RUNTIME LAYER                               │
-│    HTML/CSS/JS → Blob URL (instant)                            │
-│    React/Vue/Svelte → WebContainers (~3s)                      │
-│    PHP → PHP-WASM (~2s)                                        │
-│    Python → Pyodide (~3s)                                      │
-│    Full-stack → WebContainers both layers (~5s)                │
+│    HTML/CSS/JS → restricted static Docker container            │
+│    React/Vue/Svelte/Next → restricted Node container           │
+│    PHP → restricted PHP container                              │
+│    Preview → localhost-only Nginx gateway + bridge             │
+│    Python and custom runtimes → planned explicit profiles      │
 └─────────────────────────┬───────────────────────────────────────┘
                           │
                           ▼
 ┌─────────────────────────────────────────────────────────────────┐
 │                    LIVE RENDER PANE                             │
-│             True emulator. Zero restrictions.                   │
+│       Real running application beside chat and files.          │
 │         Black is black. Neon glows. Three.js runs.             │
-│                 No sandbox. No constraints.                     │
+│       Isolated runtime with instrumented visual feedback.      │
 └─────────────────────────┬───────────────────────────────────────┘
                           │
                           ▼
@@ -736,7 +738,7 @@ MIT. Fork it, extend it, build on it. CoWeb is designed to outlast any specific 
 
 **Concept and Architecture:** Deryck Stidham, DWS Holdings Group LLC, Horizon Hub Media
 **Anchor Model:** MiniCPM5-1B-Claude-Opus-Fable5-V2-Thinking by GnLOLot on Hugging Face
-**Built With:** OpenRouter, inference.sh, WebContainers API, PHP-WASM, Pyodide, Pollinations.ai, Ollama
+**Built With:** Node.js, Docker, Nginx, OpenRouter, Pollinations.ai, Ollama, and OpenAI-compatible APIs
 
 ---
 

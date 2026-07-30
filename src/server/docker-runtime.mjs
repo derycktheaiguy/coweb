@@ -1,11 +1,14 @@
 import { spawn } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { request } from 'node:http';
 import { join } from 'node:path';
 import { detectProjectRuntime } from './project-store.mjs';
 
 const MANAGED_LABEL = 'io.coweb.managed';
 const PROJECT_LABEL = 'io.coweb.project';
 const INTERNAL_NETWORK = 'coweb-runtime-internal';
+const GATEWAY_IMAGE = 'nginx:1.27-alpine';
+const NODE_VOLUME_DIRS = ['node_modules', '.next', '.svelte-kit', '.nuxt'];
 
 const RUNTIMES = {
   static: {
@@ -43,6 +46,10 @@ fi
 
 export function containerName(projectId) {
   return `coweb-${String(projectId).toLowerCase().replace(/[^a-z0-9_.-]/g, '-').slice(0, 90)}`;
+}
+
+export function gatewayName(projectId) {
+  return `${containerName(projectId)}-gateway`;
 }
 
 export function parsePublishedPort(value) {
@@ -84,11 +91,12 @@ export function buildDockerRunArgs({ project, runtime, workspace }) {
     ...securityArgs(),
     '--workdir', '/workspace',
     '--mount', mountArg(workspace, '/workspace', spec.readOnlyWorkspace),
-    '--publish', `127.0.0.1::${port}`,
     '--env', `PORT=${port}`,
     '--env', 'HOST=0.0.0.0',
     '--network', project.network === 'outbound' ? 'bridge' : INTERNAL_NETWORK,
   ];
+
+  if (project.network === 'outbound') args.splice(args.indexOf('--env'), 0, '--publish', `127.0.0.1:0:${port}`);
 
   if (runtime === 'node') {
     args.push(
@@ -102,6 +110,84 @@ export function buildDockerRunArgs({ project, runtime, workspace }) {
 
   args.push(spec.image, ...spec.command);
   return { args, internalPort: port, image: spec.image };
+}
+
+export function buildGatewayConfig(projectId, internalPort) {
+  return `worker_processes 1;
+pid /tmp/nginx.pid;
+events { worker_connections 128; }
+http {
+  access_log off;
+  error_log /dev/stderr warn;
+  client_body_temp_path /tmp/client_temp;
+  proxy_temp_path /tmp/proxy_temp;
+  fastcgi_temp_path /tmp/fastcgi_temp;
+  uwsgi_temp_path /tmp/uwsgi_temp;
+  scgi_temp_path /tmp/scgi_temp;
+  map $http_upgrade $connection_upgrade { default upgrade; '' close; }
+  server {
+    listen 8080;
+    location ^~ /.coweb/ { return 404; }
+    location / {
+      proxy_pass http://${containerName(projectId)}:${Number(internalPort)};
+      proxy_http_version 1.1;
+      proxy_set_header Host $http_host;
+      proxy_set_header Upgrade $http_upgrade;
+      proxy_set_header Connection $connection_upgrade;
+      proxy_read_timeout 3600s;
+      proxy_send_timeout 3600s;
+    }
+  }
+}
+`;
+}
+
+export function buildGatewayArgs(projectId, internalPort, configPath) {
+  const name = gatewayName(projectId);
+  if (!configPath) throw new Error('gateway config path is required');
+  return [
+    'run', '-d',
+    '--name', name,
+    '--label', `${MANAGED_LABEL}=true`,
+    '--label', `${PROJECT_LABEL}=${projectId}`,
+    '--init',
+    '--cap-drop', 'ALL',
+    '--security-opt', 'no-new-privileges:true',
+    '--pids-limit', '64',
+    '--memory', '64m',
+    '--cpus', '0.25',
+    '--read-only',
+    '--tmpfs', '/tmp:rw,noexec,nosuid,size=32m',
+    '--user', '101:101',
+    '--network', 'bridge',
+    '--network', INTERNAL_NETWORK,
+    '--publish', '127.0.0.1:0:8080',
+    '--mount', mountArg(configPath, '/etc/coweb/nginx.conf', true),
+    '--entrypoint', 'nginx',
+    GATEWAY_IMAGE,
+    '-c', '/etc/coweb/nginx.conf', '-g', 'daemon off;',
+  ];
+}
+
+export function probeHttp(port, timeoutMs = 1500) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      resolve(value);
+    };
+    const req = request({ hostname: '127.0.0.1', port, path: '/', method: 'GET' }, (response) => {
+      response.resume();
+      finish(Number(response.statusCode) < 500);
+    });
+    req.setTimeout(timeoutMs, () => {
+      req.destroy();
+      finish(false);
+    });
+    req.on('error', () => finish(false));
+    req.end();
+  });
 }
 
 function friendlyDockerError(error) {
@@ -227,8 +313,11 @@ fi
     }
   }
 
-  async inspectManagedContainer(projectId) {
-    const name = containerName(projectId);
+  async prepareNodeMountpoints(workspace) {
+    await Promise.all(NODE_VOLUME_DIRS.map((directory) => mkdir(join(workspace, directory), { recursive: true })));
+  }
+
+  async inspectManagedContainer(projectId, name = containerName(projectId)) {
     const result = await this.run('docker', ['inspect', name], { allowFailure: true, timeoutMs: 15000 });
     if (result.code !== 0) return null;
     let data;
@@ -242,8 +331,10 @@ fi
   async stop(projectId) {
     await this.requireDocker();
     const container = await this.inspectManagedContainer(projectId);
-    if (!container) return { stopped: false, status: 'stopped' };
-    await this.run('docker', ['rm', '-f', containerName(projectId)], { timeoutMs: 30000 });
+    const gateway = await this.inspectManagedContainer(projectId, gatewayName(projectId));
+    const names = [gateway && gatewayName(projectId), container && containerName(projectId)].filter(Boolean);
+    if (!names.length) return { stopped: false, status: 'stopped' };
+    await this.run('docker', ['rm', '-f', ...names], { timeoutMs: 30000 });
     return { stopped: true, status: 'stopped' };
   }
 
@@ -257,18 +348,36 @@ fi
       : project;
 
     const existing = await this.inspectManagedContainer(projectId);
-    if (existing) await this.run('docker', ['rm', '-f', containerName(projectId)], { timeoutMs: 30000 });
+    const existingGateway = await this.inspectManagedContainer(projectId, gatewayName(projectId));
+    const staleNames = [existingGateway && gatewayName(projectId), existing && containerName(projectId)].filter(Boolean);
+    if (staleNames.length) await this.run('docker', ['rm', '-f', ...staleNames], { timeoutMs: 30000 });
     if (effectiveProject.network !== 'outbound') await this.ensureInternalNetwork();
-    if (runtime === 'node') await this.prepareNodeDependencies(effectiveProject, workspace);
+    if (runtime === 'node') {
+      await this.prepareNodeMountpoints(workspace);
+      await this.prepareNodeDependencies(effectiveProject, workspace);
+    }
 
     const spec = buildDockerRunArgs({ project: effectiveProject, runtime, workspace });
+    let port = null;
     try {
       await this.run('docker', spec.args, { timeoutMs: 5 * 60 * 1000 });
+      if (effectiveProject.network !== 'outbound') {
+        const configPath = this.store.runtimeConfigPath(projectId);
+        await mkdir(join(this.store.root, '.coweb', 'runtime'), { recursive: true });
+        await writeFile(configPath, buildGatewayConfig(projectId, spec.internalPort), 'utf8');
+        await this.run('docker', buildGatewayArgs(projectId, spec.internalPort, configPath), { timeoutMs: 5 * 60 * 1000 });
+      }
+      port = await this.waitForPort(projectId, spec.internalPort);
+      if (!port) throw new Error('Docker started the runtime but did not publish a localhost preview port.');
+      if (!await this.waitForHttp(port)) {
+        const logs = await this.logs(projectId, 80);
+        throw new Error(`Runtime did not become ready on port ${port}.${logs.logs ? `\n${logs.logs}` : ''}`);
+      }
     } catch (error) {
+      await this.run('docker', ['rm', '-f', gatewayName(projectId), containerName(projectId)], { allowFailure: true, timeoutMs: 30000 });
       throw friendlyDockerError(error);
     }
 
-    const port = await this.waitForPort(projectId, spec.internalPort);
     return {
       projectId,
       runtime,
@@ -282,12 +391,23 @@ fi
 
   async waitForPort(projectId, internalPort) {
     for (let attempt = 0; attempt < 30; attempt++) {
-      const result = await this.run('docker', ['port', containerName(projectId), `${internalPort}/tcp`], { allowFailure: true, timeoutMs: 10000 });
+      const project = await this.store.getProject(projectId);
+      const targetName = project.network === 'outbound' ? containerName(projectId) : gatewayName(projectId);
+      const targetPort = project.network === 'outbound' ? internalPort : 8080;
+      const result = await this.run('docker', ['port', targetName, `${targetPort}/tcp`], { allowFailure: true, timeoutMs: 10000 });
       const port = parsePublishedPort(result.stdout);
       if (port) return port;
       await new Promise((resolve) => setTimeout(resolve, 200));
     }
     return null;
+  }
+
+  async waitForHttp(port) {
+    for (let attempt = 0; attempt < 60; attempt++) {
+      if (await probeHttp(port)) return true;
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+    return false;
   }
 
   async status(projectId) {
@@ -297,14 +417,22 @@ fi
     const runtime = await detectProjectRuntime(this.store, projectId, project.runtime);
     const container = await this.inspectManagedContainer(projectId);
     if (!container) return { projectId, runtime, status: 'stopped', docker: info };
+    const gateway = project.network === 'outbound' ? null : await this.inspectManagedContainer(projectId, gatewayName(projectId));
     const internalPort = runtime === 'node' && !project.runtimePort
       ? await detectNodePort(this.store.projectDir(projectId))
       : (Number(project.runtimePort) || RUNTIMES[runtime]?.port);
-    const port = internalPort ? parsePublishedPort((await this.run('docker', ['port', containerName(projectId), `${internalPort}/tcp`], { allowFailure: true, timeoutMs: 10000 })).stdout) : null;
+    const targetName = project.network === 'outbound' ? containerName(projectId) : gatewayName(projectId);
+    const targetPort = project.network === 'outbound' ? internalPort : 8080;
+    const port = internalPort && (project.network === 'outbound' || gateway)
+      ? parsePublishedPort((await this.run('docker', ['port', targetName, `${targetPort}/tcp`], { allowFailure: true, timeoutMs: 10000 })).stdout)
+      : null;
+    const appRunning = Boolean(container.State?.Running);
+    const gatewayRunning = project.network === 'outbound' || Boolean(gateway?.State?.Running);
     return {
       projectId,
       runtime,
-      status: container.State?.Running ? 'running' : (container.State?.Status || 'stopped'),
+      status: appRunning && gatewayRunning ? 'running' : (appRunning ? 'degraded' : (container.State?.Status || 'stopped')),
+      ready: port ? await probeHttp(port, 750) : false,
       port,
       previewUrl: port ? `http://127.0.0.1:${port}/` : null,
       network: project.network,

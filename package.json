@@ -2,7 +2,7 @@
   "name": "coweb",
   "version": "0.2.0",
   "private": false,
-  "description": "Build the web with AI. Together. An AI-native web building runtime with a true render pane and bring-your-own-model configuration.",
+  "description": "A local-first AI web workspace with durable projects, Docker-backed static/PHP/Node runtimes, live preview, and bring-your-own-model support.",
   "type": "module",
   "bin": {
     "coweb": "server.mjs"
@@ -11,18 +11,41 @@
     "start": "node server.mjs",
     "serve": "node server.mjs",
     "test": "node --test",
+    "test:docker": "node scripts/docker-e2e.mjs",
+    "test:syntax": "node --check server.mjs && node --check app.js && node --check runtime-bridge.js && node --check src/server/project-store.mjs && node --check src/server/docker-runtime.mjs && node --check scripts/docker-e2e.mjs",
     "setup:win": "powershell -ExecutionPolicy Bypass -File scripts/setup.ps1",
     "setup:unix": "bash scripts/setup.sh"
   },
   "keywords": [
     "ai",
     "web-builder",
+    "docker",
+    "php",
+    "nodejs",
     "ollama",
     "local-first",
     "llm",
     "openrouter",
     "no-code",
-    "byok"
+    "byok",
+    "codex",
+    "claude-code"
+  ],
+  "files": [
+    "server.mjs",
+    "index.html",
+    "app.js",
+    "skills.js",
+    "style.js",
+    "runtime-bridge.js",
+    "src/",
+    "docs/",
+    "scripts/",
+    "style-server/",
+    "Dockerfile",
+    "docker-compose.yml",
+    "README.md",
+    "LICENSE"
   ],
   "license": "MIT",
   "engines": {

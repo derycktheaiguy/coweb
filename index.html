@@ -83,6 +83,18 @@ button { cursor: pointer; }
 .brand small { color: var(--text-faint); font-weight: 500; font-size: 11px; }
 .topbar .spacer { flex: 1; }
 
+.workspace-bar {
+  display: flex; align-items: center; gap: 8px; padding: 7px 10px;
+  background: var(--panel); border-bottom: 1px solid var(--border); flex: 0 0 auto;
+}
+.workspace-bar .label { color: var(--text-faint); font-size: 11px; text-transform: uppercase; letter-spacing: .5px; }
+.workspace-select { min-width: 170px; max-width: 280px; background: var(--bg-elev); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 6px 8px; color: var(--text); }
+.runtime-select { min-width: 92px; }
+.runtime-pill { display: inline-flex; align-items: center; gap: 6px; padding: 5px 9px; border: 1px solid var(--border); border-radius: 999px; color: var(--text-dim); font-size: 11px; }
+.runtime-pill::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--text-faint); }
+.runtime-pill.running::before { background: var(--good); box-shadow: 0 0 7px var(--good); }
+.runtime-pill.error::before { background: var(--bad); box-shadow: 0 0 7px var(--bad); }
+
 .hud {
   display: flex; align-items: center; gap: 8px; font-size: 11px;
   color: var(--text-dim); background: var(--panel);
@@ -180,6 +192,8 @@ button { cursor: pointer; }
 .tabpage.active { display: flex; flex-direction: column; }
 #code { flex: 1; width: 100%; border: 0; resize: none; background: var(--panel); color: var(--text); font-family: var(--mono); font-size: 12.5px; line-height: 1.55; padding: 12px; tab-size: 2; }
 #code:focus { outline: none; }
+.file-select { max-width: 160px; min-width: 0; background: var(--bg-elev); border: 1px solid var(--border); border-radius: 5px; padding: 4px 6px; color: var(--text); font-family: var(--mono); font-size: 11px; text-transform: none; letter-spacing: 0; }
+.runtime-logs { flex: 1; margin: 0; padding: 12px; overflow: auto; white-space: pre-wrap; word-break: break-word; background: var(--panel); color: var(--text-dim); font: 12px/1.55 var(--mono); }
 
 .tokens, .checkpoints, .audit { padding: 12px; display: flex; flex-direction: column; gap: 10px; }
 .token-row { display: flex; align-items: center; gap: 8px; }
@@ -290,7 +304,7 @@ kbd { font-family: var(--mono); font-size: 11px; background: var(--chip); border
 <div class="app" id="app">
   <!-- Topbar -->
   <div class="topbar">
-    <div class="brand"><div class="logo"></div> CoWeb <small>v0.1</small></div>
+    <div class="brand"><div class="logo"></div> CoWeb <small>v0.2</small></div>
     <div class="hud" id="hud" title="Model router status">
       <span class="dot" id="connDot"></span>
       <span id="connText">Not connected</span>
@@ -309,6 +323,24 @@ kbd { font-family: var(--mono); font-size: 11px; background: var(--chip); border
     <button class="tbtn" id="styleBtn" title="Signature style from your past work">Style</button>
     <button class="tbtn" id="helpBtn" title="Help &amp; guided tour">Help</button>
     <button class="tbtn" id="settingsBtn" title="Configuration">Settings</button>
+  </div>
+
+  <div class="workspace-bar" id="workspaceBar">
+    <span class="label">Project</span>
+    <select class="workspace-select" id="projectSelect"><option value="">Loading projects…</option></select>
+    <button class="tbtn" id="newProjectBtn" title="Create a multi-file project">New</button>
+    <span class="label">Runtime</span>
+    <select class="workspace-select runtime-select" id="runtimeSelect" title="Auto-detect from project files">
+      <option value="auto">Auto</option>
+      <option value="static">Static</option>
+      <option value="php">PHP</option>
+      <option value="node">Node</option>
+    </select>
+    <button class="tbtn" id="runProjectBtn" title="Start this project in an isolated Docker container">Run</button>
+    <button class="tbtn" id="stopProjectBtn" title="Stop the project runtime">Stop</button>
+    <span class="runtime-pill" id="runtimePill">checking runtime</span>
+    <div class="spacer"></div>
+    <span class="hint" id="workspaceHint">Projects stay on this computer</span>
   </div>
 
   <div class="main">
@@ -387,16 +419,19 @@ kbd { font-family: var(--mono); font-size: 11px; background: var(--chip); border
         <button data-tab="code" class="active">Code</button>
         <button data-tab="tokens">Tokens</button>
         <button data-tab="checkpoints">History</button>
+        <button data-tab="logs">Logs</button>
         <button data-tab="audit">Audit</button>
       </div>
       <div class="tabpage active" data-page="code">
         <div class="phead" style="border-bottom:1px solid var(--border-soft);">
-          index.html <span class="spacer"></span>
-          <button class="icon-btn" id="applyCode" title="Apply manual edits to the render" style="padding:3px 7px;font-size:11px;">Apply</button>
+          <select class="file-select" id="fileSelect" title="Open a project file"><option value="">No file</option></select>
+          <button class="icon-btn" id="newFileBtn" title="Create a text file" style="padding:3px 7px;font-size:11px;">New file</button>
+          <span class="spacer"></span>
+          <button class="icon-btn" id="applyCode" title="Save manual edits and refresh the preview" style="padding:3px 7px;font-size:11px;">Save</button>
           <button class="icon-btn" id="copyCode" title="Copy code" style="padding:3px 7px;font-size:11px;">Copy</button>
           <button class="icon-btn" id="exportBtn" title="Export project as .zip" style="padding:3px 7px;font-size:11px;">Export</button>
         </div>
-        <textarea id="code" spellcheck="false" placeholder="Generated HTML appears here. You can edit it directly and press Apply."></textarea>
+        <textarea id="code" spellcheck="false" placeholder="Select a project file. You can edit it directly and press Save."></textarea>
       </div>
       <div class="tabpage" data-page="tokens">
         <div class="tokens" id="tokensPage">
@@ -409,6 +444,10 @@ kbd { font-family: var(--mono); font-size: 11px; background: var(--chip); border
           <div class="hint">Every build and edit is snapshotted. Revert anytime.</div>
           <div id="cpList"></div>
         </div>
+      </div>
+      <div class="tabpage" data-page="logs">
+        <div class="phead" style="border-bottom:1px solid var(--border-soft);">Runtime output <span class="spacer"></span><button class="icon-btn" id="refreshLogs" style="padding:3px 7px;font-size:11px;">Refresh</button></div>
+        <pre class="runtime-logs" id="runtimeLogs">Start a project to see its server output.</pre>
       </div>
       <div class="tabpage" data-page="audit">
         <div class="audit" id="auditPage">
@@ -442,6 +481,7 @@ kbd { font-family: var(--mono); font-size: 11px; background: var(--chip); border
             <button data-p="ollama" class="active">Local (Ollama)</button>
             <button data-p="openrouter">OpenRouter</button>
             <button data-p="custom">Custom</button>
+            <button data-p="cli">Local CLI</button>
           </div>
           <div class="desc" id="providerDesc">Auto-detects Ollama on localhost:11434. Zero key, works offline.</div>
         </div>
@@ -457,6 +497,14 @@ kbd { font-family: var(--mono); font-size: 11px; background: var(--chip); border
         <div class="field" id="oauthField" style="display:none;">
           <button class="btn primary" id="oauthConnect" style="align-self:flex-start;">Connect with OpenRouter</button>
           <div class="desc" id="oauthDesc">One-click sign-in with your OpenRouter account (OAuth) — no manual key. Uses your existing OpenRouter credits/subscription.</div>
+        </div>
+        <div class="field" id="cliField" style="display:none;">
+          <label>Logged-in coding agent</label>
+          <select id="cliAgent">
+            <option value="codex">Codex (ChatGPT subscription)</option>
+            <option value="claude">Claude Code (subscription)</option>
+          </select>
+          <div class="desc">Uses the local agent CLI and login already on this computer. Start CoWeb with <code>COWEB_CLI=1</code>. This mode can edit the active project directly and is intentionally off by default.</div>
         </div>
         <div class="field">
           <label>Media (images)</label>

@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { ProjectStore, detectProjectRuntime } from '../src/server/project-store.mjs';
-import { buildDockerRunArgs, containerName, detectNodePort, parsePublishedPort, securityArgs } from '../src/server/docker-runtime.mjs';
+import { buildDockerRunArgs, buildGatewayArgs, buildGatewayConfig, containerName, detectNodePort, gatewayName, parsePublishedPort, securityArgs } from '../src/server/docker-runtime.mjs';
 
 async function withStore(run) {
   const root = await mkdtemp(join(tmpdir(), 'coweb-test-'));
@@ -25,6 +25,8 @@ test('creates durable multi-file projects from each supported template', async (
       assert.ok(files.length >= 2);
       assert.equal(await detectProjectRuntime(store, project.id), template);
       assert.ok(files.every((file) => !file.path.startsWith('.coweb/')));
+      await assert.rejects(() => access(join(store.projectDir(project.id), '.coweb', 'project.json')));
+      await access(store.metadataPath(project.id));
     }
   });
 });
@@ -36,6 +38,23 @@ test('reads and writes project text files while rejecting traversal and metadata
     assert.equal(await store.readTextFile(project.id, 'src/example.js'), 'export const value = 42;\n');
     await assert.rejects(() => store.writeTextFile(project.id, '../escape.js', 'bad'), /leaves project/);
     await assert.rejects(() => store.readTextFile(project.id, '.coweb/project.json'), /reserved/);
+  });
+});
+
+test('migrates legacy in-project metadata without deleting unrelated reserved files', async () => {
+  await withStore(async (store) => {
+    const project = await store.createProject({ name: 'legacy project', template: 'static' });
+    const metadata = await readFile(store.metadataPath(project.id), 'utf8');
+    await rm(store.metadataPath(project.id));
+    const legacyDir = join(store.projectDir(project.id), '.coweb');
+    await mkdir(legacyDir, { recursive: true });
+    await writeFile(join(legacyDir, 'project.json'), metadata);
+    await writeFile(join(legacyDir, 'keep.txt'), 'preserve me');
+
+    assert.equal((await store.getProject(project.id)).id, project.id);
+    await access(store.metadataPath(project.id));
+    assert.equal(await readFile(join(legacyDir, 'keep.txt'), 'utf8'), 'preserve me');
+    await assert.rejects(() => access(join(legacyDir, 'project.json')));
   });
 });
 
@@ -55,14 +74,29 @@ test('Docker run arguments keep projects localhost-only and apply container rest
   const result = buildDockerRunArgs({ project, runtime: 'php', workspace: 'C:\\Users\\demo\\.coweb\\projects\\sample-1234' });
   const joined = result.args.join(' ');
   assert.equal(result.internalPort, 8080);
-  assert.match(joined, /127\.0\.0\.1::8080/);
   assert.match(joined, /coweb-runtime-internal/);
   assert.match(joined, /no-new-privileges:true/);
   assert.match(joined, /--cap-drop ALL/);
   assert.match(joined, /target=\/workspace,readonly/);
   assert.doesNotMatch(joined, /docker\.sock/i);
+  assert.doesNotMatch(joined, /--publish/);
   assert.equal(containerName(project.id), 'coweb-sample-1234');
   assert.ok(securityArgs().includes('--read-only'));
+
+  const gatewayConfigPath = 'C:\\Users\\demo\\.coweb\\projects\\.coweb\\runtime\\sample-1234-gateway.conf';
+  const gateway = buildGatewayArgs(project.id, 8080, gatewayConfigPath).join(' ');
+  assert.match(gateway, /127\.0\.0\.1:0:8080/);
+  assert.match(gateway, /--network bridge --network coweb-runtime-internal/);
+  assert.match(gateway, /nginx:1\.27-alpine/);
+  assert.match(gateway, /target=\/etc\/coweb\/nginx\.conf,readonly/);
+  assert.equal(gatewayName(project.id), 'coweb-sample-1234-gateway');
+  assert.doesNotMatch(gateway, /docker\.sock/i);
+  const config = buildGatewayConfig(project.id, 8080);
+  assert.match(config, /proxy_pass http:\/\/coweb-sample-1234:8080/);
+  assert.match(config, /location \^~ \/\.coweb\//);
+
+  const outbound = buildDockerRunArgs({ project: { ...project, network: 'outbound' }, runtime: 'php', workspace: '/workspace' }).args.join(' ');
+  assert.match(outbound, /127\.0\.0\.1:0:8080/);
 });
 
 test('Node framework ports and published host ports are detected', async () => {

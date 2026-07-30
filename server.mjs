@@ -1,13 +1,12 @@
 #!/usr/bin/env node
 /**
- * CoWeb dev/preview server — zero dependencies, cross-platform.
+ * CoWeb local control plane - zero runtime dependencies, cross-platform.
  *
  * Why this exists:
- *   - index.html runs fine by double-clicking (file://), but WebContainers
- *     (React/Next in a later version) require cross-origin isolation, which
- *     needs COOP + COEP response headers that file:// cannot provide.
- *   - Serving over http://localhost with those headers unlocks that path
- *     while keeping the app a static, no-build single file.
+ *   - durable multi-file project storage and safe file APIs
+ *   - Docker-backed static, PHP, Node, and framework runtimes
+ *   - localhost preview proxying, instrumentation, logs, and WebSockets
+ *   - optional explicitly enabled local Codex and Claude Code CLI access
  *
  * Usage:
  *   node server.mjs            # serves ./ on http://localhost:4321 and opens it
@@ -16,10 +15,11 @@
  */
 import http from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
-import { join, normalize, extname, resolve } from 'node:path';
+import { join, normalize, extname, resolve, sep } from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { homedir } from 'node:os';
+import { connect as netConnect } from 'node:net';
 import { ProjectStore } from './src/server/project-store.mjs';
 import { DockerRuntimeManager } from './src/server/docker-runtime.mjs';
 
@@ -30,6 +30,8 @@ const PROJECTS_ROOT = resolve(process.env.COWEB_PROJECTS_DIR || join(homedir(), 
 const projectStore = new ProjectStore(PROJECTS_ROOT);
 const runtimeManager = new DockerRuntimeManager(projectStore);
 await projectStore.init();
+const RUNTIME_BRIDGE = await readFile(join(ROOT, 'runtime-bridge.js'), 'utf8');
+const previewTargets = new Map();
 // The CLI bridge lets CoWeb use agent CLIs you already logged into (Codex, Claude)
 // so builds run on YOUR existing subscription — no API key, no extra cost.
 // It is off by default because it can modify project files. Enable explicitly.
@@ -114,8 +116,13 @@ function runCli(agentKey, prompt, cwd) {
     // Windows: npm-installed CLIs are .ps1/.cmd shims, so run through the shell
     // resolver. We never put the prompt on the command line — it goes via stdin.
     const isWin = process.platform === 'win32';
+    const requestedCwd = resolve(cwd || ROOT);
+    const projectRoot = resolve(PROJECTS_ROOT);
+    const allowedCwd = requestedCwd === ROOT || requestedCwd === projectRoot || requestedCwd.startsWith(projectRoot + sep)
+      ? requestedCwd
+      : ROOT;
     const child = spawn(agent.cmd, agent.args, {
-      cwd: cwd && cwd.startsWith(ROOT) ? cwd : ROOT,
+      cwd: allowedCwd,
       shell: isWin,          // resolve .cmd/.ps1 shims on Windows
       env: { ...process.env, NO_COLOR: '1' },
       windowsHide: true,
@@ -160,6 +167,106 @@ function readReqBody(req, limit = 2 * 1024 * 1024) {
 function sendJson(res, code, obj) {
   res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-cache' });
   res.end(JSON.stringify(obj));
+}
+
+function previewProjectId(hostname) {
+  const match = String(hostname || '').toLowerCase().match(/^([a-z0-9][a-z0-9-]{2,80})\.localhost$/);
+  return match ? match[1] : null;
+}
+
+function decorateRuntime(projectId, runtime) {
+  if (!runtime) return runtime;
+  if (runtime.status === 'running' && runtime.port) previewTargets.set(projectId, runtime.port);
+  if (runtime.status !== 'running') previewTargets.delete(projectId);
+  const port = server.address()?.port || PORT;
+  return {
+    ...runtime,
+    directPreviewUrl: runtime.previewUrl || null,
+    previewUrl: runtime.status === 'running' && runtime.port
+      ? `http://${projectId}.localhost:${port}/`
+      : null,
+  };
+}
+
+async function resolvePreviewTarget(projectId) {
+  const cached = previewTargets.get(projectId);
+  if (cached) return cached;
+  const runtime = await runtimeManager.status(projectId);
+  if (runtime.status !== 'running' || !runtime.port) throw new Error('Project runtime is not running.');
+  previewTargets.set(projectId, runtime.port);
+  return runtime.port;
+}
+
+function injectRuntimeBridge(html) {
+  const tag = '<script src="/__coweb/bridge.js"></script>';
+  if (/<\/body>/i.test(html)) return html.replace(/<\/body>/i, tag + '</body>');
+  if (/<\/html>/i.test(html)) return html.replace(/<\/html>/i, tag + '</html>');
+  return html + tag;
+}
+
+async function proxyPreviewRequest(req, res, projectId) {
+  if (req.url === '/__coweb/bridge.js') {
+    res.writeHead(200, {
+      'Content-Type': 'text/javascript; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'Cross-Origin-Resource-Policy': 'same-origin',
+    });
+    res.end(RUNTIME_BRIDGE);
+    return;
+  }
+
+  let port;
+  try { port = await resolvePreviewTarget(projectId); }
+  catch (error) {
+    res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end(error.message);
+    return;
+  }
+
+  const headers = { ...req.headers, host: `127.0.0.1:${port}`, 'accept-encoding': 'identity' };
+  const upstream = http.request({
+    hostname: '127.0.0.1',
+    port,
+    path: req.url,
+    method: req.method,
+    headers,
+  }, (upstreamRes) => {
+    const contentType = String(upstreamRes.headers['content-type'] || '');
+    if (!/text\/html|application\/xhtml\+xml/i.test(contentType)) {
+      res.writeHead(upstreamRes.statusCode || 200, upstreamRes.headers);
+      upstreamRes.pipe(res);
+      return;
+    }
+
+    const chunks = [];
+    let size = 0;
+    upstreamRes.on('data', (chunk) => {
+      size += chunk.length;
+      if (size <= 8 * 1024 * 1024) chunks.push(chunk);
+    });
+    upstreamRes.on('end', () => {
+      if (size > 8 * 1024 * 1024) {
+        res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Preview HTML is too large to instrument.');
+        return;
+      }
+      const responseHeaders = { ...upstreamRes.headers };
+      delete responseHeaders['content-length'];
+      delete responseHeaders['content-encoding'];
+      delete responseHeaders['x-frame-options'];
+      delete responseHeaders['content-security-policy'];
+      responseHeaders['cache-control'] = 'no-store';
+      const body = injectRuntimeBridge(Buffer.concat(chunks).toString('utf8'));
+      res.writeHead(upstreamRes.statusCode || 200, responseHeaders);
+      res.end(body);
+    });
+  });
+  upstream.on('error', (error) => {
+    if (res.headersSent) return res.end();
+    res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Preview proxy error: ' + error.message);
+  });
+  req.pipe(upstream);
 }
 
 async function readJson(req) {
@@ -207,7 +314,7 @@ async function handleApi(req, res, url) {
     const project = await projectStore.getProject(projectId);
     const files = await projectStore.listFiles(projectId);
     const runtime = await runtimeManager.status(projectId);
-    return sendJson(res, 200, { project, files, runtime });
+    return sendJson(res, 200, { project, files, runtime: decorateRuntime(projectId, runtime) });
   }
   if (!action && req.method === 'PATCH') {
     return sendJson(res, 200, { project: await projectStore.updateProject(projectId, await readJson(req)) });
@@ -229,13 +336,17 @@ async function handleApi(req, res, url) {
   }
   if (action === 'runtime/start' && req.method === 'POST') {
     const body = await readJson(req).catch(() => ({}));
-    return sendJson(res, 200, { runtime: await runtimeManager.start(projectId, body.runtime || 'auto') });
+    const runtime = await runtimeManager.start(projectId, body.runtime || 'auto');
+    return sendJson(res, 200, { runtime: decorateRuntime(projectId, runtime) });
   }
   if (action === 'runtime/stop' && req.method === 'POST') {
-    return sendJson(res, 200, { runtime: await runtimeManager.stop(projectId) });
+    const runtime = await runtimeManager.stop(projectId);
+    previewTargets.delete(projectId);
+    return sendJson(res, 200, { runtime });
   }
   if (action === 'runtime/status' && req.method === 'GET') {
-    return sendJson(res, 200, { runtime: await runtimeManager.status(projectId) });
+    const runtime = await runtimeManager.status(projectId);
+    return sendJson(res, 200, { runtime: decorateRuntime(projectId, runtime) });
   }
   if (action === 'runtime/logs' && req.method === 'GET') {
     return sendJson(res, 200, await runtimeManager.logs(projectId, url.searchParams.get('tail')));
@@ -247,6 +358,8 @@ async function handleApi(req, res, url) {
 const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+    const previewId = previewProjectId(url.hostname);
+    if (previewId) return await proxyPreviewRequest(req, res, previewId);
     if (url.pathname.startsWith('/api/')) {
       try {
         return await handleApi(req, res, url);
@@ -295,8 +408,8 @@ const server = http.createServer(async (req, res) => {
     }
     const body = await readFile(abs);
     const type = MIME[extname(abs).toLowerCase()] || 'application/octet-stream';
-    // NOTE: Cross-origin isolation (COOP + COEP) is intentionally OFF in V0.1.
-    // WebContainers (V0.2) will need it, but enabling COEP:require-corp now
+    // Cross-origin isolation (COOP + COEP) is intentionally off by default.
+    // Some future browser runtimes may need it, but enabling COEP:require-corp
     // would block generated sites from loading CDN scripts (Three.js, Chart.js
     // and friends) that do not send CORP headers. Set COWEB_ISOLATE=1 to opt in.
     const headers = {
@@ -312,6 +425,34 @@ const server = http.createServer(async (req, res) => {
     res.end(body);
   } catch (err) {
       res.writeHead(500, { 'Content-Type': 'text/plain' }).end('Server error: ' + err.message);
+  }
+});
+
+server.on('upgrade', async (req, socket, head) => {
+  try {
+    const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+    const projectId = previewProjectId(url.hostname);
+    if (!projectId) return socket.destroy();
+    const port = await resolvePreviewTarget(projectId);
+    const upstream = netConnect(port, '127.0.0.1');
+    upstream.on('connect', () => {
+      const lines = [`${req.method || 'GET'} ${req.url || '/'} HTTP/${req.httpVersion}`];
+      for (let index = 0; index < req.rawHeaders.length; index += 2) {
+        const name = req.rawHeaders[index];
+        const lower = name.toLowerCase();
+        if (lower === 'host' || lower === 'origin') continue;
+        lines.push(`${name}: ${req.rawHeaders[index + 1]}`);
+      }
+      lines.push(`Host: 127.0.0.1:${port}`);
+      lines.push(`Origin: http://127.0.0.1:${port}`);
+      upstream.write(lines.join('\r\n') + '\r\n\r\n');
+      if (head?.length) upstream.write(head);
+      socket.pipe(upstream).pipe(socket);
+    });
+    upstream.on('error', () => socket.destroy());
+    socket.on('error', () => upstream.destroy());
+  } catch {
+    socket.destroy();
   }
 });
 
@@ -362,7 +503,7 @@ server.on('listening', () => {
   console.log(`  Projects: ${PROJECTS_ROOT}`);
   console.log(`  Runtime API: Docker-backed static, PHP, and Node`);
   console.log(`  CLI subscription bridge: ${CLI_ENABLED ? 'ON' : 'OFF (set COWEB_CLI=1 to enable)'}`);
-  console.log('  Cross-origin isolation: ' + (process.env.COWEB_ISOLATE === '1' ? 'ON (WebContainers-ready)' : 'OFF (set COWEB_ISOLATE=1 for WebContainers)'));
+  console.log('  Control-page isolation: ' + (process.env.COWEB_ISOLATE === '1' ? 'ON' : 'OFF (set COWEB_ISOLATE=1 to enable)'));
   console.log('  Press Ctrl+C to stop.\n');
   openBrowser(url);
 });
