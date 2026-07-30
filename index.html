@@ -252,6 +252,24 @@ kbd { font-family: var(--mono); font-size: 11px; background: var(--chip); border
 .help-body ul { margin: 0; padding-left: 18px; color: var(--text-dim); line-height: 1.7; }
 .help-body ul b { color: var(--text); }
 .help-body .cta { display: flex; gap: 8px; margin-top: 6px; }
+
+/* ---------- Skills ---------- */
+.skill-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.skill-chips:empty { display: none; }
+.skill-chips .chip { font-size: 10.5px; padding: 2px 8px; border-radius: 999px; background: var(--accent-glow); color: var(--accent); border: 1px solid var(--accent); display: inline-flex; align-items: center; gap: 5px; }
+.skill-chips .chip button { background: transparent; border: 0; color: var(--accent); padding: 0; font-size: 12px; line-height: 1; }
+.skill-group { margin-bottom: 14px; }
+.skill-group h5 { margin: 0 0 8px; font-size: 11px; text-transform: uppercase; letter-spacing: .5px; color: var(--text-faint); }
+.skill-card { display: flex; align-items: center; gap: 10px; padding: 9px 11px; border: 1px solid var(--border-soft); border-radius: var(--radius-sm); background: var(--panel); margin-bottom: 6px; }
+.skill-card.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent-glow); }
+.skill-card .info { flex: 1; min-width: 0; }
+.skill-card .info b { font-size: 13px; display: block; }
+.skill-card .info span { font-size: 11.5px; color: var(--text-dim); }
+.skill-card .del { background: transparent; border: 0; color: var(--text-faint); font-size: 15px; padding: 0 4px; }
+.toggle { position: relative; width: 38px; height: 22px; flex: 0 0 auto; background: var(--border); border-radius: 999px; border: 0; transition: .15s; cursor: pointer; }
+.toggle::after { content: ''; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: .15s; }
+.toggle.on { background: var(--accent); }
+.toggle.on::after { transform: translateX(16px); }
 </style>
 </head>
 <body>
@@ -273,6 +291,7 @@ kbd { font-family: var(--mono); font-size: 11px; background: var(--chip); border
     <button class="tbtn" id="toggleLeft" title="Toggle chat panel">Chat</button>
     <button class="tbtn" id="toggleRight" title="Toggle code panel">Code</button>
     <button class="tbtn" id="themeBtn" title="Toggle light / dark">Dark</button>
+    <button class="tbtn" id="skillsBtn" title="Skills — SEO, design, and more">Skills</button>
     <button class="tbtn" id="helpBtn" title="Help &amp; guided tour">Help</button>
     <button class="tbtn" id="settingsBtn" title="Configuration">Settings</button>
   </div>
@@ -290,16 +309,21 @@ kbd { font-family: var(--mono); font-size: 11px; background: var(--chip); border
       </div>
       <div class="composer">
         <div class="row">
-          <select class="mini-select" id="routeSel" title="Which model layer handles this turn">
+          <select class="mini-select" id="routeSel" title="Which model role handles this turn">
             <option value="auto">Auto route</option>
-            <option value="reasoning">Reasoning (build)</option>
-            <option value="nano">Nano (edit)</option>
-            <option value="director">Director (plan)</option>
+            <option value="reasoning">Build (code)</option>
+            <option value="nano">Edit (fast)</option>
+            <option value="director">Plan (director)</option>
+            <option value="writer">Write (copy)</option>
+          </select>
+          <select class="mini-select" id="modelOverride" title="Force a specific model for this turn (overrides the role's model)">
+            <option value="">role default</option>
           </select>
           <label class="hint" style="display:flex;align-items:center;gap:5px;">
             <input type="checkbox" id="healToggle" checked /> self-heal
           </label>
         </div>
+        <div class="skill-chips" id="skillChips"></div>
         <textarea id="input" placeholder="Describe a site to build, or a change to make. Shift+Enter for newline."></textarea>
         <div class="row">
           <button class="icon-btn" id="imgBtn" title="Generate an image from a prompt (Pollinations)">Image</button>
@@ -459,6 +483,34 @@ kbd { font-family: var(--mono); font-size: 11px; background: var(--chip); border
 <div class="toast-wrap" id="toastWrap"></div>
 <input type="file" id="importFile" accept="application/json" hidden />
 
+<!-- Skills modal -->
+<div class="overlay" id="skillsOverlay">
+  <div class="modal" style="width:640px;">
+    <h3>Skills <span class="spacer"></span><button class="icon-btn" id="closeSkills">Close</button></h3>
+    <div class="body">
+      <div class="desc">Toggle expert modules on. Enabled skills are injected into the model's instructions on every build, so it applies that expertise automatically.</div>
+      <div id="skillGroups"></div>
+      <div class="field" style="border-top:1px solid var(--border-soft);padding-top:12px;">
+        <label>Add a custom skill</label>
+        <div class="desc">Devs and power users: write your own reusable instruction module.</div>
+        <input type="text" id="newSkillName" placeholder="Skill name (e.g. Brand Voice)" />
+        <select class="field" id="newSkillCat" style="padding:8px 10px;">
+          <option>Content</option><option>Design</option><option>Growth</option><option>Engineering</option><option>Custom</option>
+        </select>
+        <textarea id="newSkillPrompt" style="min-height:80px;background:var(--panel);border:1px solid var(--border);border-radius:var(--radius-sm);padding:8px 10px;color:var(--text);font-family:var(--mono);font-size:12px;" placeholder="Instructions the model should follow when this skill is on..."></textarea>
+        <button class="btn" id="addSkillBtn" style="align-self:flex-start;">Add skill</button>
+      </div>
+    </div>
+    <div class="foot">
+      <button class="btn" id="importSkills">Import JSON</button>
+      <button class="btn" id="exportSkills">Export JSON</button>
+      <div class="spacer" style="flex:1"></div>
+      <button class="btn primary" id="saveSkills">Done</button>
+    </div>
+  </div>
+</div>
+<input type="file" id="importSkillsFile" accept="application/json" hidden />
+
 <!-- Guided tour -->
 <div class="tour-backdrop" id="tourBackdrop">
   <div class="tour-hole" id="tourHole"></div>
@@ -517,6 +569,7 @@ kbd { font-family: var(--mono); font-size: 11px; background: var(--chip); border
   </div>
 </div>
 
+<script src="skills.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

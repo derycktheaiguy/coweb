@@ -65,8 +65,13 @@ docker compose up
 - **Any model, any provider** — Ollama (local), OpenRouter, or any OpenAI-compatible
   endpoint. Models are auto-discovered from the provider's `/models` endpoint.
 - **Six-layer routing** — CoWeb classifies each turn and routes it to the right tier
-  (Director / Vision / Reasoning / Nano). Short edits go to the fast model, full builds
-  to the strong one. A live HUD shows the layer, token count, and latency.
+  (Director / Vision / Reasoning / Nano / Writer). Short edits go to the fast model,
+  full builds to the strong one. Force a **specific model per turn**, so you can build
+  with your best coder then switch to your best writer. A live HUD shows the layer,
+  token count, and latency.
+- **Skills** — stackable expert modules (SEO, AEO, GEO, Design System, Accessibility,
+  Copywriting, CRO, Performance, 3D, Data Viz). Toggle them on and the model applies
+  that expertise automatically. Write and share your own as JSON.
 - **Self-healing render loop** — runtime errors in the render are captured and fed back
   to the model, which fixes them automatically. *If it does not render, it is not done.*
 - **Click-to-edit** — click any element in the render; its selector is injected into the
@@ -121,7 +126,7 @@ zero-dependency Node server. The only OS-specific pieces are the small setup scr
 
 ## Roadmap
 
-- **v0.2** WebContainers (React/Vue/Svelte/Next), advanced per-layer config, config presets
+- **v0.2** WebContainers (React/Vue/Svelte/Next), advanced per-layer config, config presets, [MCP servers](docs/MCP.md)
 - **v0.3** Vision URL-to-design, side-by-side model comparison
 - **v0.4** PHP-WASM, Pyodide, full-stack runtimes
 - **v0.5** Video generation, full media pipeline

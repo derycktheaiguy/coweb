@@ -97,14 +97,43 @@ CoWeb classifies each message and routes it to the right model tier:
 - **Reasoning** — full builds and complex changes.
 - **Nano** — short, targeted edits (fast, cheap). "make the button blue" goes here.
 - **Director** — high-level planning (strongest model).
+- **Writer** — copy and content, tuned for prose.
 - **Vision** — image/screenshot understanding.
 
-Auto-routing is on by default. Override it per message with the dropdown above the
-chat box, or set exact models per layer in **Settings → Advanced**.
+Auto-routing is on by default. Above the chat box you can:
+- Pick a **role** for the turn (Build / Edit / Plan / Write), or leave it on Auto.
+- Force a **specific model** for a single turn with the model dropdown. This is how
+  you say "use my best coder to build, then switch to my best writer for the copy,
+  then a great image model for assets." Set exact models per role in
+  **Settings → Advanced**.
 
 ---
 
-## 7. Self-healing
+## 7. Skills — stackable expertise
+
+Open **Skills** (top bar) to toggle expert modules. When a skill is on, its
+guidance is injected into the model's instructions on every build, so the model
+applies that expertise automatically. Active skills show as chips above the chat box.
+
+Built-in skills:
+
+| Category | Skills |
+|----------|--------|
+| Content | SEO, AEO, GEO, Copywriting |
+| Design | Design System, Accessibility |
+| Growth | Conversion (CRO) |
+| Engineering | Performance, 3D / Three.js, Data Viz |
+
+- **Stack them.** Turn on SEO + Design System + Copywriting together for a
+  marketing page that ranks, looks good, and converts.
+- **Add your own.** Write a custom skill (name + instructions), e.g. a "Brand Voice"
+  module. It is saved and reusable.
+- **Share.** Export/import skills as JSON to share a setup with your team or the
+  community.
+
+---
+
+## 8. Self-healing
 
 With **self-heal** on (checkbox by the chat box), CoWeb captures runtime errors
 from the render and asks the model to fix them automatically, up to twice per build.

@@ -21,7 +21,10 @@ const DEFAULT_CONFIG = {
     vision:    { model: '', temperature: 0.2, maxTokens: 1024 },
     reasoning: { model: '', temperature: 0.5, maxTokens: 4096 },
     nano:      { model: '', temperature: 0.3, maxTokens: 2048 },
+    writer:    { model: '', temperature: 0.7, maxTokens: 4096 },
   },
+  enabledSkills: [],               // ids of active skills
+  customSkills: [],                // user-authored {id,name,category,prompt}
 };
 
 let config = loadConfig();
@@ -155,9 +158,10 @@ function renderLayerGrid() {
     vision: 'Vision — screenshots & QA',
     reasoning: 'Reasoning — writes the code',
     nano: 'Nano — fast targeted edits',
+    writer: 'Writer — copy & content',
   };
   grid.innerHTML = '';
-  for (const layer of ['director', 'vision', 'reasoning', 'nano']) {
+  for (const layer of ['director', 'vision', 'reasoning', 'nano', 'writer']) {
     const l = config.layers[layer];
     const card = document.createElement('div');
     card.className = 'layer-card';
@@ -196,7 +200,18 @@ async function loadModels() {
   const list = (json.data || json.models || []).map(m => ({ id: m.id || m.name })).filter(m => m.id);
   availableModels = list;
   autoAssignLayers();
+  populateModelOverride();
   return list;
+}
+
+// Fill the per-turn "force a specific model" dropdown in the composer.
+function populateModelOverride() {
+  const sel = $('modelOverride');
+  if (!sel) return;
+  const cur = sel.value;
+  sel.innerHTML = '<option value="">role default</option>' +
+    availableModels.map(m => `<option value="${escapeAttr(m.id)}">${escapeHtml(m.id)}</option>`).join('');
+  sel.value = cur;
 }
 
 // Heuristic auto-routing so a fresh user gets working defaults with no effort.
@@ -207,6 +222,7 @@ function autoAssignLayers() {
   const codeHints = /(cod(e|er)|qwen|deepseek|sonnet|llama|gpt|glm|mistral|granite|gemma)/i;
   const bigHints  = /(9b|1[0-9]b|2[0-9]b|3[0-9]b|70b|opus|pro|large|moe|k2|laguna|max)/i;
   const visHints  = /(vision|vl|ocr|granite-vision|llava|moondream|minicpm-v)/i;
+  const writeHints = /(writer|mythos|claude|opus|sonnet|gpt|hermes|nemo|storyteller|instruct)/i;
 
   const pick = (re, fallbackIdx = 0) => ids.find(x => re.test(x)) || ids[fallbackIdx] || '';
   const L = config.layers;
@@ -214,6 +230,7 @@ function autoAssignLayers() {
   if (!L.nano.model)      L.nano.model = pick(nanoHints);
   if (!L.director.model)  L.director.model = ids.find(x => bigHints.test(x)) || L.reasoning.model;
   if (!L.vision.model)    L.vision.model = pick(visHints);
+  if (L.writer && !L.writer.model) L.writer.model = ids.find(x => writeHints.test(x)) || L.reasoning.model;
 }
 
 $('testConn').onclick = async () => {
@@ -314,17 +331,121 @@ RULES:
 - It must render and run with zero errors on first load. No dead imports, no undefined functions, no placeholder TODOs.
 - Use modern, attractive, responsive design. Respect any theme/colors the user asks for exactly.
 - Prefer CSS custom properties in :root for colors, spacing, and fonts so they can be tuned.`;
+  let sys = base;
   if (layer === 'nano') {
-    return base + `
+    sys += `
 You are in NANO edit mode. The user wants a small, targeted change to the CURRENT document.
 Preserve everything else exactly. Return the FULL updated document (still one html fence).`;
-  }
-  if (layer === 'director') {
-    return base + `
+  } else if (layer === 'director') {
+    sys += `
 You are in DIRECTOR mode. Think about structure and hierarchy first, then output the full document.`;
+  } else if (layer === 'writer') {
+    sys += `
+You are in WRITER mode. Focus on high-quality, on-brand copy: headlines, body text, and calls to action.
+Weave the copy into the existing document structure and return the FULL updated document (still one html fence).`;
   }
-  return base;
+  const skills = activeSkillPrompts();
+  if (skills) {
+    sys += `\n\nACTIVE SKILLS — apply all of the following expertise to your output:\n${skills}`;
+  }
+  return sys;
 }
+
+/* ----------------------------------------------------------------------------
+   Skills — curated expertise injected into the system prompt
+---------------------------------------------------------------------------- */
+function allSkills() { return [...BUILTIN_SKILLS, ...(config.customSkills || [])]; }
+function skillById(id) { return allSkills().find(s => s.id === id); }
+function isSkillOn(id) { return (config.enabledSkills || []).includes(id); }
+function activeSkillPrompts() {
+  return (config.enabledSkills || [])
+    .map(id => skillById(id))
+    .filter(Boolean)
+    .map(s => `### ${s.name}\n${s.prompt}`)
+    .join('\n\n');
+}
+function toggleSkill(id, on) {
+  const set = new Set(config.enabledSkills || []);
+  if (on) set.add(id); else set.delete(id);
+  config.enabledSkills = [...set];
+  saveConfig();
+  renderSkillChips();
+  renderSkillGroups();
+}
+
+function openSkills() { renderSkillGroups(); $('skillsOverlay').classList.add('show'); }
+function closeSkills() { $('skillsOverlay').classList.remove('show'); }
+
+function renderSkillGroups() {
+  const root = $('skillGroups');
+  const skills = allSkills();
+  root.innerHTML = '';
+  for (const cat of SKILL_CATEGORIES) {
+    const inCat = skills.filter(s => s.category === cat);
+    if (!inCat.length) continue;
+    const group = document.createElement('div');
+    group.className = 'skill-group';
+    group.innerHTML = `<h5>${cat}</h5>`;
+    for (const s of inCat) {
+      const on = isSkillOn(s.id);
+      const custom = (config.customSkills || []).some(c => c.id === s.id);
+      const card = document.createElement('div');
+      card.className = 'skill-card' + (on ? ' on' : '');
+      card.innerHTML = `
+        <div class="info"><b>${escapeHtml(s.name)}</b><span>${escapeHtml(s.blurb || '')}</span></div>
+        ${custom ? '<button class="del" title="Delete custom skill">&times;</button>' : ''}
+        <button class="toggle ${on ? 'on' : ''}" aria-label="toggle ${escapeAttr(s.name)}"></button>`;
+      card.querySelector('.toggle').onclick = () => toggleSkill(s.id, !isSkillOn(s.id));
+      const del = card.querySelector('.del');
+      if (del) del.onclick = () => {
+        config.customSkills = config.customSkills.filter(c => c.id !== s.id);
+        config.enabledSkills = (config.enabledSkills || []).filter(x => x !== s.id);
+        saveConfig(); renderSkillGroups(); renderSkillChips();
+      };
+      group.appendChild(card);
+    }
+    root.appendChild(group);
+  }
+}
+function renderSkillChips() {
+  const wrap = $('skillChips');
+  const on = (config.enabledSkills || []).map(skillById).filter(Boolean);
+  wrap.innerHTML = on.map(s => `<span class="chip">${escapeHtml(s.name)}<button data-id="${escapeAttr(s.id)}" title="turn off">&times;</button></span>`).join('');
+  els('#skillChips .chip button').forEach(b => b.onclick = () => toggleSkill(b.dataset.id, false));
+}
+
+$('skillsBtn').onclick = openSkills;
+$('closeSkills').onclick = closeSkills;
+$('saveSkills').onclick = () => { closeSkills(); const n = (config.enabledSkills||[]).length; toast(n ? `${n} skill(s) active` : 'Skills updated', 'good'); };
+$('addSkillBtn').onclick = () => {
+  const name = $('newSkillName').value.trim();
+  const prompt = $('newSkillPrompt').value.trim();
+  if (!name || !prompt) { toast('Name and instructions required', 'bad'); return; }
+  const id = 'custom-' + name.toLowerCase().replace(/[^a-z0-9]+/g, '-') + '-' + Date.now().toString(36);
+  config.customSkills = config.customSkills || [];
+  config.customSkills.push({ id, name, category: $('newSkillCat').value, blurb: 'Custom skill', prompt });
+  config.enabledSkills = [...(config.enabledSkills || []), id];
+  saveConfig();
+  $('newSkillName').value = ''; $('newSkillPrompt').value = '';
+  renderSkillGroups(); renderSkillChips();
+  toast('Custom skill added and enabled', 'good');
+};
+$('exportSkills').onclick = () => {
+  const payload = { enabledSkills: config.enabledSkills || [], customSkills: config.customSkills || [] };
+  downloadBlob(new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' }), 'coweb-skills.json');
+};
+$('importSkills').onclick = () => $('importSkillsFile').click();
+$('importSkillsFile').onchange = async (e) => {
+  const f = e.target.files[0]; if (!f) return;
+  try {
+    const data = JSON.parse(await f.text());
+    if (Array.isArray(data.customSkills)) config.customSkills = data.customSkills;
+    if (Array.isArray(data.enabledSkills)) config.enabledSkills = data.enabledSkills;
+    saveConfig(); renderSkillGroups(); renderSkillChips();
+    toast('Skills imported', 'good');
+  } catch { toast('Invalid skills JSON', 'bad'); }
+  e.target.value = '';
+};
 
 /* ----------------------------------------------------------------------------
    The build loop
@@ -346,7 +467,9 @@ async function send(userText, opts = {}) {
   }
 
   const layer = opts.layer || classifyLayer(userText);
-  const model = config.layers[layer].model || config.layers.reasoning.model || availableModels[0]?.id;
+  // Per-turn specific-model override wins over the role's configured model.
+  const override = !opts.heal ? ($('modelOverride').value || '') : '';
+  const model = override || config.layers[layer].model || config.layers.reasoning.model || availableModels[0]?.id;
   $('hudLayer').textContent = layer;
   setConnected(true, layer);
 
@@ -906,6 +1029,7 @@ const TOUR_STEPS = [
   { el: '#panelCenter', title: 'The live render', text: 'Your site appears here and runs exactly as written. No sandbox stripping styles. Toggle desktop / tablet / mobile up top.', side: 'left' },
   { el: '#pickBtn', title: 'Click-to-edit', text: 'Click Pick, then click any element in the render. Then just say "make that bigger" and CoWeb knows what you mean.', side: 'bottom' },
   { el: '#tabs', title: 'Code, Tokens, History, Audit', text: 'See the raw code, tune design tokens live, revert to any earlier version, or score accessibility and SEO.', side: 'left' },
+  { el: '#skillsBtn', title: 'Skills', text: 'Toggle expert modules (SEO, design, copywriting, and more). The model applies that expertise automatically. Stack them, or write your own.', side: 'bottom' },
   { el: '#healToggle', title: 'Self-healing', text: 'When on, CoWeb catches render errors and asks the model to fix them automatically. If it does not render, it is not done.', side: 'top' },
   { el: '#themeBtn', title: 'Light or dark', text: 'Switch themes anytime. That is the whole tour. Press Help to see it again. Now go build something.', side: 'bottom' },
 ];
@@ -976,6 +1100,7 @@ $('tourSkip').onclick = endTour;
 (async function boot() {
   renderCheckpoints();
   renderAssets();
+  renderSkillChips();
   addMsg('system', 'Welcome to CoWeb. Detecting a local model…');
   try {
     await loadModels();
