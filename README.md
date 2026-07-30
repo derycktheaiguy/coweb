@@ -11,6 +11,10 @@ Whatever the model builds runs exactly as intended.
 
 It runs **100% in your browser**, speaks the **OpenAI-compatible API**, and works
 **local-first with Ollama** so you can build with **zero API keys and zero cost**.
+It also connects to **cloud models by API** (OpenRouter or any OpenAI-compatible endpoint).
+
+> New here? Open the app and take the built-in **guided tour** (Help button), or
+> read the [full Usage Guide](docs/USAGE.md).
 
 <!-- Drop a demo GIF here: a local model building a page with zero cloud cost. -->
 <!-- ![CoWeb demo](docs/demo.gif) -->

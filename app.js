@@ -895,6 +895,82 @@ $('input').addEventListener('keydown', (e) => {
 });
 
 /* ----------------------------------------------------------------------------
+   Help + guided tour
+---------------------------------------------------------------------------- */
+const LS_TOUR = 'coweb.tourSeen';
+
+const TOUR_STEPS = [
+  { el: '#hud', title: 'Model status HUD', text: 'Shows your connected model, which layer is working, token count, and latency. Green dot means connected.', side: 'bottom' },
+  { el: '#settingsBtn', title: 'Connect a model', text: 'Open Settings to choose Local Ollama (free, no key), OpenRouter (one key, cloud models), or any Custom API endpoint.', side: 'bottom' },
+  { el: '#input', title: 'Describe your site', text: 'Type what you want and press Enter. Example: "a neon cyberpunk landing page for a coffee shop". The model builds it.', side: 'top' },
+  { el: '#panelCenter', title: 'The live render', text: 'Your site appears here and runs exactly as written. No sandbox stripping styles. Toggle desktop / tablet / mobile up top.', side: 'left' },
+  { el: '#pickBtn', title: 'Click-to-edit', text: 'Click Pick, then click any element in the render. Then just say "make that bigger" and CoWeb knows what you mean.', side: 'bottom' },
+  { el: '#tabs', title: 'Code, Tokens, History, Audit', text: 'See the raw code, tune design tokens live, revert to any earlier version, or score accessibility and SEO.', side: 'left' },
+  { el: '#healToggle', title: 'Self-healing', text: 'When on, CoWeb catches render errors and asks the model to fix them automatically. If it does not render, it is not done.', side: 'top' },
+  { el: '#themeBtn', title: 'Light or dark', text: 'Switch themes anytime. That is the whole tour. Press Help to see it again. Now go build something.', side: 'bottom' },
+];
+let tourIdx = 0;
+
+function openHelp() { $('helpOverlay').classList.add('show'); }
+function closeHelp() { $('helpOverlay').classList.remove('show'); }
+$('helpBtn').onclick = openHelp;
+$('closeHelp').onclick = closeHelp;
+$('helpDocsBtn').onclick = () => window.open('docs/USAGE.md', '_blank');
+$('startTourBtn').onclick = () => { closeHelp(); startTour(); };
+
+function startTour() {
+  tourIdx = 0;
+  $('tourBackdrop').classList.add('show');
+  $('tourDots').innerHTML = TOUR_STEPS.map(() => '<i></i>').join('');
+  showTourStep();
+  window.addEventListener('resize', positionTour);
+}
+function endTour() {
+  $('tourBackdrop').classList.remove('show');
+  localStorage.setItem(LS_TOUR, '1');
+  window.removeEventListener('resize', positionTour);
+}
+function showTourStep() {
+  const step = TOUR_STEPS[tourIdx];
+  $('tourNum').textContent = tourIdx + 1;
+  $('tourTitle').textContent = step.title;
+  $('tourText').textContent = step.text;
+  els('#tourDots i').forEach((d, i) => d.classList.toggle('on', i === tourIdx));
+  $('tourPrev').style.visibility = tourIdx === 0 ? 'hidden' : 'visible';
+  $('tourNext').textContent = tourIdx === TOUR_STEPS.length - 1 ? 'Done' : 'Next';
+  positionTour();
+}
+function positionTour() {
+  const step = TOUR_STEPS[tourIdx];
+  const target = $(step.el.slice(1)) || document.querySelector(step.el);
+  if (!target) { nextTour(); return; }
+  const r = target.getBoundingClientRect();
+  const pad = 6;
+  const hole = $('tourHole');
+  hole.style.left = (r.left - pad) + 'px';
+  hole.style.top = (r.top - pad) + 'px';
+  hole.style.width = (r.width + pad * 2) + 'px';
+  hole.style.height = (r.height + pad * 2) + 'px';
+  // place the popover on the requested side, clamped to viewport
+  const pop = $('tourPop');
+  const pw = 300, ph = pop.offsetHeight || 150, gap = 16;
+  let left, top;
+  if (step.side === 'bottom') { left = r.left; top = r.bottom + gap; }
+  else if (step.side === 'top') { left = r.left; top = r.top - ph - gap; }
+  else if (step.side === 'left') { left = r.left - pw - gap; top = r.top; }
+  else { left = r.right + gap; top = r.top; }
+  left = Math.max(12, Math.min(left, window.innerWidth - pw - 12));
+  top = Math.max(12, Math.min(top, window.innerHeight - ph - 12));
+  pop.style.left = left + 'px';
+  pop.style.top = top + 'px';
+}
+function nextTour() { if (tourIdx >= TOUR_STEPS.length - 1) { endTour(); } else { tourIdx++; showTourStep(); } }
+function prevTour() { if (tourIdx > 0) { tourIdx--; showTourStep(); } }
+$('tourNext').onclick = nextTour;
+$('tourPrev').onclick = prevTour;
+$('tourSkip').onclick = endTour;
+
+/* ----------------------------------------------------------------------------
    Boot — auto-detect a local Ollama so first run "just works"
 ---------------------------------------------------------------------------- */
 (async function boot() {
@@ -909,5 +985,9 @@ $('input').addEventListener('keydown', (e) => {
   } catch (e) {
     setConnected(false);
     addMsg('system', 'No model connected yet. Open Settings to connect Ollama (local, no key) or paste an OpenRouter key.');
+  }
+  // First-time visitors get the tour automatically; afterwards it's on the Help button.
+  if (!localStorage.getItem(LS_TOUR)) {
+    setTimeout(startTour, 700);
   }
 })();
