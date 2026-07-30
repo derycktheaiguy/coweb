@@ -72,6 +72,10 @@ docker compose up
 - **Skills** — stackable expert modules (SEO, AEO, GEO, Design System, Accessibility,
   Copywriting, CRO, Performance, 3D, Data Viz). Toggle them on and the model applies
   that expertise automatically. Write and share your own as JSON.
+- **Signature Style** — upload screenshots of your past work; a vision model extracts
+  your design DNA (palette, type, spacing, mood) into a reusable profile. Turn it on
+  and every new build carries *your* signature look, even for a totally different
+  business. Store profiles in your own [Style Server](style-server/) (Docker).
 - **Self-healing render loop** — runtime errors in the render are captured and fed back
   to the model, which fixes them automatically. *If it does not render, it is not done.*
 - **Click-to-edit** — click any element in the render; its selector is injected into the

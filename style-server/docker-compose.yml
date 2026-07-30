@@ -1,0 +1,22 @@
+# CoWeb Style Server — run your signature-style store in Docker.
+#
+#   cd style-server && docker compose up -d
+#
+# Then in CoWeb: Style -> Style Server URL -> http://localhost:4400
+# Profiles persist in the named volume, so they stay yours across restarts.
+services:
+  style-server:
+    build: .
+    image: coweb-style-server:local
+    ports:
+      - "4400:4400"
+    environment:
+      # Allow the CoWeb browser app to reach this server. Lock this down to your
+      # CoWeb origin in production, e.g. http://localhost:4321
+      CORS_ORIGIN: "*"
+    volumes:
+      - style-data:/data
+    restart: unless-stopped
+
+volumes:
+  style-data:

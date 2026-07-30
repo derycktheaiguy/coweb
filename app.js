@@ -348,6 +348,10 @@ Weave the copy into the existing document structure and return the FULL updated 
   if (skills) {
     sys += `\n\nACTIVE SKILLS — apply all of the following expertise to your output:\n${skills}`;
   }
+  const style = (typeof styleProfilePrompt === 'function') ? styleProfilePrompt() : '';
+  if (style) {
+    sys += `\n\n${style}`;
+  }
   return sys;
 }
 
@@ -1030,6 +1034,7 @@ const TOUR_STEPS = [
   { el: '#pickBtn', title: 'Click-to-edit', text: 'Click Pick, then click any element in the render. Then just say "make that bigger" and CoWeb knows what you mean.', side: 'bottom' },
   { el: '#tabs', title: 'Code, Tokens, History, Audit', text: 'See the raw code, tune design tokens live, revert to any earlier version, or score accessibility and SEO.', side: 'left' },
   { el: '#skillsBtn', title: 'Skills', text: 'Toggle expert modules (SEO, design, copywriting, and more). The model applies that expertise automatically. Stack them, or write your own.', side: 'bottom' },
+  { el: '#styleBtn', title: 'Signature Style', text: 'Upload screenshots of your past work. A vision model extracts your design DNA so every new build carries your signature look. Store it in your own server.', side: 'bottom' },
   { el: '#healToggle', title: 'Self-healing', text: 'When on, CoWeb catches render errors and asks the model to fix them automatically. If it does not render, it is not done.', side: 'top' },
   { el: '#themeBtn', title: 'Light or dark', text: 'Switch themes anytime. That is the whole tour. Press Help to see it again. Now go build something.', side: 'bottom' },
 ];
@@ -1101,6 +1106,7 @@ $('tourSkip').onclick = endTour;
   renderCheckpoints();
   renderAssets();
   renderSkillChips();
+  if (typeof initStyleUI === 'function') initStyleUI();
   addMsg('system', 'Welcome to CoWeb. Detecting a local model…');
   try {
     await loadModels();

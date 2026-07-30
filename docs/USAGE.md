@@ -133,6 +133,41 @@ Built-in skills:
 
 ---
 
+## 7b. Signature Style — build in your own look
+
+Open **Style** (top bar) to teach CoWeb your signature design.
+
+1. **Upload screenshots** of websites you built before (2-4 of your best gives the
+   strongest signature).
+2. Click **Extract & create**. A vision model studies each screenshot and pulls out
+   the design DNA: palette (hex), typography, spacing, component style, and mood.
+   Multiple samples are distilled into one consistent signature spec.
+3. The profile turns on automatically. Now every new build carries *your* look, even
+   for a completely different business.
+
+The extracted spec is plain text and **fully editable** (click **Spec**), so you can
+fine-tune it or add notes like "always generous whitespace, avoid gradients".
+
+**Requires a vision-capable model** for the Vision layer (Settings → Advanced). Local
+options include `granite-vision` or `llava` via Ollama; cloud options include GPT-4o
+or Claude vision via OpenRouter.
+
+### Your own Style Server (optional, Docker)
+
+Keep your signature profiles on a server you own so they stay yours and sync across
+machines:
+
+```bash
+cd style-server
+docker compose up -d      # http://localhost:4400
+```
+
+In CoWeb → **Style** → set the Style Server URL → **Push active profile** to store it,
+**Pull from server** to bring profiles down on any machine. See
+[style-server/README.md](../style-server/README.md).
+
+---
+
 ## 8. Self-healing
 
 With **self-heal** on (checkbox by the chat box), CoWeb captures runtime errors

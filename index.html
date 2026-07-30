@@ -270,6 +270,20 @@ kbd { font-family: var(--mono); font-size: 11px; background: var(--chip); border
 .toggle::after { content: ''; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: .15s; }
 .toggle.on { background: var(--accent); }
 .toggle.on::after { transform: translateX(16px); }
+
+/* ---------- Style profiles ---------- */
+.profile-card { display: flex; align-items: center; gap: 10px; padding: 9px 11px; border: 1px solid var(--border-soft); border-radius: var(--radius-sm); background: var(--panel); margin-bottom: 8px; }
+.profile-card.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent-glow); }
+.profile-card .thumbs { display: flex; gap: 3px; flex: 0 0 auto; }
+.profile-card .thumbs img { width: 34px; height: 26px; object-fit: cover; border-radius: 4px; border: 1px solid var(--border); }
+.profile-card .info { flex: 1; min-width: 0; }
+.profile-card .info b { font-size: 13px; display: block; }
+.profile-card .info span { font-size: 11px; color: var(--text-dim); }
+.profile-card .btn.view { font-size: 11px; padding: 4px 9px; }
+.profile-card .del { background: transparent; border: 0; color: var(--text-faint); font-size: 16px; padding: 0 4px; }
+.draft-thumbs { display: flex; flex-wrap: wrap; gap: 6px; }
+.draft-thumbs:empty { display: none; }
+.draft-thumbs .asset { width: 54px; height: 42px; }
 </style>
 </head>
 <body>
@@ -292,6 +306,7 @@ kbd { font-family: var(--mono); font-size: 11px; background: var(--chip); border
     <button class="tbtn" id="toggleRight" title="Toggle code panel">Code</button>
     <button class="tbtn" id="themeBtn" title="Toggle light / dark">Dark</button>
     <button class="tbtn" id="skillsBtn" title="Skills — SEO, design, and more">Skills</button>
+    <button class="tbtn" id="styleBtn" title="Signature style from your past work">Style</button>
     <button class="tbtn" id="helpBtn" title="Help &amp; guided tour">Help</button>
     <button class="tbtn" id="settingsBtn" title="Configuration">Settings</button>
   </div>
@@ -511,6 +526,61 @@ kbd { font-family: var(--mono); font-size: 11px; background: var(--chip); border
 </div>
 <input type="file" id="importSkillsFile" accept="application/json" hidden />
 
+<!-- Style Profiles modal -->
+<div class="overlay" id="styleOverlay">
+  <div class="modal" style="width:660px;">
+    <h3>Signature Style <span class="spacer"></span><button class="icon-btn" id="closeStyle">Close</button></h3>
+    <div class="body">
+      <div class="desc">Upload screenshots of websites you built before. A vision model studies them, extracts your design DNA (palette, type, spacing, mood), and saves it as a profile. Turn a profile on and every new build carries your signature look.</div>
+      <div id="profileList"></div>
+
+      <div class="field" style="border-top:1px solid var(--border-soft);padding-top:12px;">
+        <label>Create a new signature profile</label>
+        <input type="text" id="profileName" placeholder="Profile name (e.g. My Studio Look)" />
+        <div class="draft-thumbs" id="draftThumbs"></div>
+        <div class="row" style="display:flex;gap:8px;">
+          <button class="btn" id="styleUploadBtn">Add screenshots</button>
+          <input type="file" id="styleFile" accept="image/*" multiple hidden />
+          <button class="btn primary" id="createProfile">Extract &amp; create</button>
+        </div>
+        <div class="desc">Tip: 2-4 samples of your best work give the strongest signature. Needs a vision-capable model set for the Vision layer (Settings).</div>
+      </div>
+
+      <div class="field" style="border-top:1px solid var(--border-soft);padding-top:12px;">
+        <label>Style Server (optional, run it in Docker)</label>
+        <div class="desc">Host your profiles in your own server so they stay yours and sync across machines. See <code>style-server/</code>.</div>
+        <input type="text" id="styleServerUrl" placeholder="http://localhost:4400" />
+        <div class="row" style="display:flex;gap:8px;">
+          <button class="btn" id="syncServer">Pull from server</button>
+          <button class="btn" id="pushServer">Push active profile</button>
+        </div>
+      </div>
+
+      <div class="status-line" id="styleStatus" style="display:none;"></div>
+    </div>
+    <div class="foot">
+      <button class="btn" id="importProfilesBtn">Import JSON</button>
+      <button class="btn" id="exportProfiles">Export JSON</button>
+      <div class="spacer" style="flex:1"></div>
+      <button class="btn primary" id="closeStyle2" onclick="document.getElementById('styleOverlay').classList.remove('show')">Done</button>
+    </div>
+  </div>
+</div>
+<input type="file" id="importProfilesFile" accept="application/json" hidden />
+
+<!-- Spec view/edit modal -->
+<div class="overlay" id="specOverlay">
+  <div class="modal" id="specModal" style="width:520px;">
+    <h3>Design DNA — <span id="specTitle"></span> <span class="spacer"></span><button class="icon-btn" id="closeSpec">Close</button></h3>
+    <div class="body">
+      <div class="desc">This is what the vision model extracted. Edit it to fine-tune your signature. It is fully customizable.</div>
+      <div class="field"><label>Style spec</label><textarea id="specText" style="min-height:160px;background:var(--panel);border:1px solid var(--border);border-radius:var(--radius-sm);padding:10px;color:var(--text);font-family:var(--mono);font-size:12px;"></textarea></div>
+      <div class="field"><label>Designer notes (optional)</label><input type="text" id="specNotes" placeholder="e.g. always use generous whitespace, avoid gradients" /></div>
+    </div>
+    <div class="foot"><div class="spacer" style="flex:1"></div><button class="btn primary" id="saveSpec">Save spec</button></div>
+  </div>
+</div>
+
 <!-- Guided tour -->
 <div class="tour-backdrop" id="tourBackdrop">
   <div class="tour-hole" id="tourHole"></div>
@@ -570,6 +640,7 @@ kbd { font-family: var(--mono); font-size: 11px; background: var(--chip); border
 </div>
 
 <script src="skills.js"></script>
+<script src="style.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
