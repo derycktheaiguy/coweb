@@ -1,22 +1,30 @@
-# CoWeb Style Server — run your signature-style store in Docker.
+# CoWeb Creative Library MCP — isolated local creative memory.
 #
-#   cd style-server && docker compose up -d
+#   docker compose up -d --build
 #
-# Then in CoWeb: Style -> Style Server URL -> http://localhost:4400
-# Profiles persist in the named volume, so they stay yours across restarts.
+# The host port is bound to 127.0.0.1, so other machines on the LAN cannot reach
+# it. Profiles from the earlier Style Server format are migrated automatically.
 services:
-  style-server:
+  creative-library:
     build: .
-    image: coweb-style-server:local
+    image: coweb-creative-library:local
     ports:
-      - "4400:4400"
+      - "127.0.0.1:4400:4400"
     environment:
-      # Allow the CoWeb browser app to reach this server. Lock this down to your
-      # CoWeb origin in production, e.g. http://localhost:4321
-      CORS_ORIGIN: "*"
+      HOST: 0.0.0.0
+      DATA_DIR: /data
     volumes:
-      - style-data:/data
+      - creative-library-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m,noexec,nosuid
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 100
+    mem_limit: 256m
     restart: unless-stopped
 
 volumes:
-  style-data:
+  creative-library-data:

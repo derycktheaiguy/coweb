@@ -20,10 +20,16 @@ projects/
 Thumbs.db
 desktop.ini
 
-# Logs and env
+# Logs, environment files, and credentials
 *.log
 .env
-.env.local
+.env.*
+!.env.example
+*.pem
+*.p12
+*.pfx
+*.key
+credentials*.json
 
 # Style Server runtime data
 style-server/data/

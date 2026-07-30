@@ -116,6 +116,13 @@ function runCli(agentKey, prompt, cwd) {
     // Windows: npm-installed CLIs are .ps1/.cmd shims, so run through the shell
     // resolver. We never put the prompt on the command line — it goes via stdin.
     const isWin = process.platform === 'win32';
+    // Filter secrets from the environment before passing to agent CLIs.
+    // The agent runs with the user's permissions and could read these anyway,
+    // but this avoids accidentally leaking them in verbose logs or error output.
+    const SECRET_ENV_KEYS = /^(API_KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|AUTH|PRIVATE_KEY|ACCESS_KEY)/i;
+    const safeEnv = Object.fromEntries(
+      Object.entries(process.env).filter(([key]) => !SECRET_ENV_KEYS.test(key))
+    );
     const requestedCwd = resolve(cwd || ROOT);
     const projectRoot = resolve(PROJECTS_ROOT);
     const allowedCwd = requestedCwd === ROOT || requestedCwd === projectRoot || requestedCwd.startsWith(projectRoot + sep)
@@ -124,7 +131,7 @@ function runCli(agentKey, prompt, cwd) {
     const child = spawn(agent.cmd, agent.args, {
       cwd: allowedCwd,
       shell: isWin,          // resolve .cmd/.ps1 shims on Windows
-      env: { ...process.env, NO_COLOR: '1' },
+      env: { ...safeEnv, NO_COLOR: '1' },
       windowsHide: true,
     });
     let out = '', err = '';
@@ -157,9 +164,18 @@ function detectClis() {
 
 function readReqBody(req, limit = 2 * 1024 * 1024) {
   return new Promise((resolve, reject) => {
-    let data = '';
-    req.on('data', (c) => { data += c; if (data.length > limit) reject(new Error('payload too large')); });
-    req.on('end', () => resolve(data));
+    const chunks = [];
+    let size = 0;
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > limit) {
+        req.destroy();
+        reject(new Error('payload too large'));
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
     req.on('error', reject);
   });
 }
@@ -167,6 +183,48 @@ function readReqBody(req, limit = 2 * 1024 * 1024) {
 function sendJson(res, code, obj) {
   res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-cache' });
   res.end(JSON.stringify(obj));
+}
+
+/* ----------------------------------------------------------------------------
+   Lightweight in-memory rate limiter for the local API surface.
+   Default: 300 requests per 60 s per client, which is generous for a local
+   single-user tool but prevents runaway loops from flooding project I/O.
+---------------------------------------------------------------------------- */
+const API_WINDOW_MS = 60_000;
+const API_WINDOW_LIMIT = 300;
+const apiRateState = new Map();
+
+function apiRateLimit(req) {
+  const key = req.socket.remoteAddress || 'unknown';
+  const now = Date.now();
+  const state = apiRateState.get(key);
+  if (!state || now - state.started >= API_WINDOW_MS) {
+    apiRateState.set(key, { started: now, count: 1 });
+    return true;
+  }
+  state.count++;
+  if (state.count > API_WINDOW_LIMIT) return false;
+  return true;
+}
+
+/* Origin check for mutating API endpoints. The CoWeb UI always runs on a
+   loopback origin; browser-originated writes must match that constraint. */
+function isLoopbackOrigin(origin) {
+  if (!origin || origin === 'null' || origin === 'file://') return true;
+  try {
+    const url = new URL(origin);
+    return ['http:', 'https:'].includes(url.protocol)
+      && ['localhost', '127.0.0.1', '[::1]', '::1'].includes(url.hostname);
+  } catch {
+    return false;
+  }
+}
+
+function checkApiOrigin(req) {
+  const origin = req.headers.origin;
+  if (!isLoopbackOrigin(origin)) {
+    throw Object.assign(new Error('origin not allowed'), { statusCode: 403 });
+  }
 }
 
 function previewProjectId(hostname) {
@@ -253,8 +311,14 @@ async function proxyPreviewRequest(req, res, projectId) {
       const responseHeaders = { ...upstreamRes.headers };
       delete responseHeaders['content-length'];
       delete responseHeaders['content-encoding'];
+      // Replace upstream security headers with a permissive frame-safe policy.
+      // The upstream may send restrictive CSP/X-Frame-Options that would block
+      // the CoWeb iframe preview. We inject a minimal CSP that allows the
+      // project's own resources while keeping the frame embeddable.
       delete responseHeaders['x-frame-options'];
-      delete responseHeaders['content-security-policy'];
+      if (responseHeaders['content-security-policy']) {
+        responseHeaders['content-security-policy'] = "default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob: *; frame-ancestors 'self' http://127.0.0.1:* http://localhost:*;";
+      }
       responseHeaders['cache-control'] = 'no-store';
       const body = injectRuntimeBridge(Buffer.concat(chunks).toString('utf8'));
       res.writeHead(upstreamRes.statusCode || 200, responseHeaders);
@@ -285,6 +349,10 @@ function apiErrorCode(error) {
 }
 
 async function handleApi(req, res, url) {
+  // Origin check for mutating endpoints (GET is safe for read operations).
+  if (req.method !== 'GET') checkApiOrigin(req);
+  if (!apiRateLimit(req)) return sendJson(res, 429, { ok: false, error: 'too many requests' });
+
   const path = url.pathname;
   if (path === '/api/health' && req.method === 'GET') {
     const docker = await runtimeManager.dockerInfo();
@@ -370,6 +438,7 @@ const server = http.createServer(async (req, res) => {
 
     // --- CLI bridge routes (only when enabled) ---
     if (CLI_ENABLED && url.pathname.startsWith('/cli/')) {
+      checkApiOrigin(req);
       const path = url.pathname;
       if (path === '/cli/status' && req.method === 'GET') {
         const clis = await detectClis();

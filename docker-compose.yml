@@ -27,11 +27,17 @@ services:
     restart: unless-stopped
     depends_on:
       - ollama
+      - creative-library
 
   ollama:
     image: ollama/ollama:latest
     environment:
-      OLLAMA_ORIGINS: "*"
+      # OLLAMA_ORIGINS is restricted to localhost because the port is published
+      # only on 127.0.0.1. For host-mode Ollama (npm start), the setup scripts
+      # set OLLAMA_ORIGINS=* which is needed for browser access. When both
+      # Ollama and CoWeb run in this Compose stack, consider proxying through
+      # the CoWeb server instead so Ollama needs no CORS origin at all.
+      OLLAMA_ORIGINS: "http://localhost:*,http://127.0.0.1:*"
     ports:
       - "127.0.0.1:11434:11434"
     volumes:
@@ -40,6 +46,28 @@ services:
     # NVIDIA users can add the Docker Compose GPU device reservation supported by
     # their Docker and NVIDIA Container Toolkit versions.
 
+  creative-library:
+    build: ./style-server
+    image: coweb-creative-library:local
+    ports:
+      - "127.0.0.1:4400:4400"
+    environment:
+      HOST: 0.0.0.0
+      DATA_DIR: /data
+    volumes:
+      - creative-library-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m,noexec,nosuid
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 100
+    mem_limit: 256m
+    restart: unless-stopped
+
 volumes:
   coweb-projects:
   ollama-models:
+  creative-library-data:

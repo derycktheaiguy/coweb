@@ -298,6 +298,33 @@ kbd { font-family: var(--mono); font-size: 11px; background: var(--chip); border
 .draft-thumbs { display: flex; flex-wrap: wrap; gap: 6px; }
 .draft-thumbs:empty { display: none; }
 .draft-thumbs .asset { width: 54px; height: 42px; }
+
+/* ---------- MCP servers + Creative Library ---------- */
+.mcp-card { border: 1px solid var(--border-soft); border-radius: var(--radius); background: var(--panel); overflow: hidden; }
+.mcp-card.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent-glow); }
+.mcp-card-head { display: flex; align-items: center; gap: 8px; padding: 10px; }
+.mcp-card-head .info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.mcp-card-head .info b { font-size: 12.5px; }
+.mcp-card-head .info span { color: var(--text-faint); font: 10.5px/1.35 var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mcp-card .del { background: transparent; border: 0; color: var(--text-faint); font-size: 17px; padding: 0 4px; }
+.mcp-discovery { border-top: 1px solid var(--border-soft); }
+.mcp-discovery:empty { display: none; }
+.mcp-section { padding: 10px; display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--border-soft); }
+.mcp-section:first-child { border-top: 0; }
+.mcp-section > b { font-size: 11.5px; }
+.mcp-grid { display: flex; flex-wrap: wrap; gap: 6px; }
+.mcp-choice { display: flex; align-items: flex-start; gap: 7px; padding: 6px 8px; border: 1px solid var(--border-soft); border-radius: 7px; color: var(--text-dim); font-size: 11px; background: var(--bg-elev); }
+.mcp-choice input { margin: 2px 0 0; accent-color: var(--accent); }
+.mcp-choice span { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.mcp-choice b { color: var(--text); font-size: 11.5px; }
+.mcp-choice small { color: var(--text-faint); overflow: hidden; text-overflow: ellipsis; }
+.mcp-resource-list { max-height: 210px; overflow: auto; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.mcp-resource-list .mcp-choice { width: 100%; }
+.mcp-add-grid { display: grid; grid-template-columns: 160px 1fr; gap: 8px; }
+@media (max-width: 700px) {
+  .mcp-resource-list, .mcp-add-grid { grid-template-columns: 1fr; }
+  .mcp-card-head { align-items: flex-start; flex-wrap: wrap; }
+}
 </style>
 </head>
 <body>
@@ -321,6 +348,7 @@ kbd { font-family: var(--mono); font-size: 11px; background: var(--chip); border
     <button class="tbtn" id="themeBtn" title="Toggle light / dark">Dark</button>
     <button class="tbtn" id="skillsBtn" title="Skills — SEO, design, and more">Skills</button>
     <button class="tbtn" id="styleBtn" title="Signature style from your past work">Style</button>
+    <button class="tbtn" id="mcpBtn" title="Local MCP servers and Creative Library">MCP</button>
     <button class="tbtn" id="helpBtn" title="Help &amp; guided tour">Help</button>
     <button class="tbtn" id="settingsBtn" title="Configuration">Settings</button>
   </div>
@@ -599,8 +627,8 @@ kbd { font-family: var(--mono); font-size: 11px; background: var(--chip); border
       </div>
 
       <div class="field" style="border-top:1px solid var(--border-soft);padding-top:12px;">
-        <label>Style Server (optional, run it in Docker)</label>
-        <div class="desc">Host your profiles in your own server so they stay yours and sync across machines. See <code>style-server/</code>.</div>
+        <label>Creative Library MCP server (optional, run it in Docker)</label>
+        <div class="desc">Signature Style remains compatible with the Creative Library REST endpoint. Open <b>MCP</b> for references, branding, animation recipes, resource selection, and additional local servers.</div>
         <input type="text" id="styleServerUrl" placeholder="http://localhost:4400" />
         <div class="row" style="display:flex;gap:8px;">
           <button class="btn" id="syncServer">Pull from server</button>
@@ -619,6 +647,68 @@ kbd { font-family: var(--mono); font-size: 11px; background: var(--chip); border
   </div>
 </div>
 <input type="file" id="importProfilesFile" accept="application/json" hidden />
+
+<!-- Local MCP servers + Creative Library -->
+<div class="overlay" id="mcpOverlay">
+  <div class="modal" style="width:780px;">
+    <h3>Local MCP &amp; Creative Library <span class="spacer"></span><button class="icon-btn" id="closeMcp">Close</button></h3>
+    <div class="body">
+      <div class="desc">Connect localhost Model Context Protocol servers and explicitly choose what the model may see. The included Creative Library stores your reference sites, screenshots, brand kits, signature styles, animation recipes, components, and copy voice on your own machine.</div>
+
+      <div class="field">
+        <label>Local MCP servers</label>
+        <div class="desc">Start the included server with <code>npm run mcp:start</code>, or use <code>npm run mcp:docker</code> for an isolated Docker service. CoWeb v0.2 accepts loopback URLs only.</div>
+        <div id="mcpServerList" style="display:flex;flex-direction:column;gap:8px;"></div>
+      </div>
+
+      <div class="field" style="border-top:1px solid var(--border-soft);padding-top:12px;">
+        <label>Add another localhost Streamable HTTP MCP server</label>
+        <div class="mcp-add-grid">
+          <input type="text" id="newMcpName" placeholder="Server name" />
+          <input type="text" id="newMcpUrl" placeholder="http://localhost:8931/mcp" />
+        </div>
+        <button class="btn" id="addMcpServer" style="align-self:flex-start;">Add &amp; connect</button>
+      </div>
+
+      <div class="field" style="border-top:1px solid var(--border-soft);padding-top:12px;">
+        <label>Add to your Creative Library</label>
+        <div class="desc">The item is saved through the MCP <code>library_upsert</code> tool, then selected as private build context. Screenshots and logos stay in the local server volume.</div>
+        <div class="mcp-add-grid">
+          <select id="mcpItemType">
+            <option value="reference-site">Reference website</option>
+            <option value="brand-kit">Brand kit</option>
+            <option value="animation-recipe">Animation recipe</option>
+            <option value="design-pattern">Design pattern</option>
+            <option value="component">Component</option>
+            <option value="copy-voice">Copy voice</option>
+            <option value="style-profile">Signature style</option>
+            <option value="other">Other</option>
+          </select>
+          <input type="text" id="mcpItemName" placeholder="Name, e.g. Editorial motion system" />
+        </div>
+        <input type="text" id="mcpItemUrl" placeholder="Reference URL (optional)" />
+        <input type="text" id="mcpItemTags" placeholder="Tags separated by commas, e.g. editorial, luxury, dark" />
+        <input type="text" id="mcpItemDescription" placeholder="Short notes about why you saved it" />
+        <textarea id="mcpItemContent" style="min-height:110px;background:var(--panel);border:1px solid var(--border);border-radius:var(--radius-sm);padding:9px;color:var(--text);font-family:var(--mono);font-size:12px;" placeholder="Brand rules, colors, fonts, CSS keyframes, component behavior, layout principles, or other reusable guidance..."></textarea>
+        <div class="draft-thumbs" id="mcpDraftImages"></div>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <button class="btn" id="mcpImageBtn">Add screenshots or logos</button>
+          <button class="btn primary" id="saveMcpItem">Save locally</button>
+        </div>
+      </div>
+
+      <div class="status-line" id="mcpStatus" style="display:none;"></div>
+    </div>
+    <div class="foot">
+      <button class="btn" id="importMcp">Import MCP JSON</button>
+      <button class="btn" id="exportMcp">Export MCP JSON</button>
+      <div class="spacer" style="flex:1"></div>
+      <button class="btn primary" id="closeMcp2">Done</button>
+    </div>
+  </div>
+</div>
+<input type="file" id="importMcpFile" accept="application/json" hidden />
+<input type="file" id="mcpImageFile" accept="image/*" multiple hidden />
 
 <!-- Spec view/edit modal -->
 <div class="overlay" id="specOverlay">
@@ -693,6 +783,7 @@ kbd { font-family: var(--mono); font-size: 11px; background: var(--chip); border
 
 <script src="skills.js"></script>
 <script src="style.js"></script>
+<script src="mcp.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

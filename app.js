@@ -762,6 +762,10 @@ Weave the copy into the existing project structure and ${directCli ? 'edit only 
   if (style) {
     sys += `\n\n${style}`;
   }
+  const mcpContext = (typeof mcpContextPrompt === 'function') ? mcpContextPrompt() : '';
+  if (mcpContext) {
+    sys += `\n\n${mcpContext}`;
+  }
   return sys;
 }
 
@@ -1623,6 +1627,7 @@ const TOUR_STEPS = [
   { el: '#tabs', title: 'Files, logs, history, and audit', text: 'Edit the real project files, watch server output, tune design tokens, revert changes, or score accessibility and SEO.', side: 'left' },
   { el: '#skillsBtn', title: 'Skills', text: 'Toggle expert modules (SEO, design, copywriting, and more). The model applies that expertise automatically. Stack them, or write your own.', side: 'bottom' },
   { el: '#styleBtn', title: 'Signature Style', text: 'Upload screenshots of your past work. A vision model extracts your design DNA so every new build carries your signature look. Store it in your own server.', side: 'bottom' },
+  { el: '#mcpBtn', title: 'Local MCP and Creative Library', text: 'Connect localhost MCP servers. Save reference sites, branding, screenshots, animation recipes, and components, then choose exactly which resources become build context.', side: 'bottom' },
   { el: '#healToggle', title: 'Self-healing', text: 'When on, CoWeb catches render errors and asks the model to fix them automatically. If it does not render, it is not done.', side: 'top' },
   { el: '#themeBtn', title: 'Light or dark', text: 'Switch themes anytime. That is the whole tour. Press Help to see it again. Now go build something.', side: 'bottom' },
 ];
@@ -1695,6 +1700,7 @@ $('tourSkip').onclick = endTour;
   renderAssets();
   renderSkillChips();
   if (typeof initStyleUI === 'function') initStyleUI();
+  if (typeof initMcpUI === 'function') initMcpUI();
   const workspaceReady = await initWorkspace();
   // If we're returning from an OpenRouter OAuth redirect, finish that first.
   if (handleOAuthCallback()) return;
