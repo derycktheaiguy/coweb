@@ -335,7 +335,7 @@ You can also:
 - Export skills as JSON
 - Import skills shared by another user
 
-MCP server management is not implemented yet. The planned permission and transport model is described in [MCP.md](MCP.md).
+Creative Library MCP management is available in the **MCP** panel. Connect to the local server, select trusted tools, and choose which resources become build context. The full MCP architecture and Creative Library API are described in [MCP.md](MCP.md).
 
 ## 12. Signature Style
 
@@ -392,52 +392,54 @@ Browser JavaScript in a generated application still follows normal browser behav
 
 ## 17. Troubleshooting
 
+A dedicated **[Troubleshooting Guide](TROUBLESHOOTING.md)** covers common errors in detail. Below are the most frequent issues and their quick resolutions.
+
+### "workspace unavailable" in the bottom bar
+
+The browser cannot reach the CoWeb local server. Run `npm start` and use the printed `http://localhost` URL — do not open `index.html` directly. If the port changed (busy default), use the exact port from the terminal.
+
 ### Docker not running
 
-Start Docker Desktop or the Docker daemon, then press **Run** again. The runtime status pill reports whether Docker is available.
+Start Docker Desktop (Windows/macOS) or the Docker daemon (Linux). The runtime status pill reports whether Docker is available. Verify with `docker version`.
 
-### Port 4321 is already in use
+### Port already in use
 
-Current CoWeb versions automatically select the next port. Use the exact URL printed in the terminal.
+CoWeb automatically selects the next port. The terminal prints the exact URL. To request a specific port:
 
-To request a specific port:
-
-PowerShell:
-
-```powershell
-$env:PORT = "4401"
-npm start
-```
-
-Command Prompt:
-
-```bat
-set PORT=4401
-npm start
+```bash
+PORT=4401 npm start
 ```
 
 ### Model connection fails
 
-- Confirm the provider process is running.
-- Confirm the base URL includes the compatible API prefix, commonly `/v1`.
-- Check Ollama CORS configuration.
-- Confirm the API key is valid for the selected provider.
-- For Local CLI, confirm `COWEB_CLI=1`, then run `codex --version` or `claude --version`.
+| Provider | Common fix |
+|---|---|
+| Ollama | Run `ollama serve`, then `scripts/setup.ps1` or `scripts/setup.sh` for CORS |
+| OpenRouter | Verify the API key has no extra spaces; check credits at openrouter.ai/credits |
+| OpenRouter OAuth | Must run on `http://localhost` (not `file://`); retry if cancelled |
+| Custom API | Confirm `/v1` prefix; not all servers expose `/models` — type the model ID manually in Advanced mode |
+| Local CLI | Enable with `COWEB_CLI=1` before `npm start`; run `codex --version` to verify install |
 
-### Node runtime starts but the preview is blank
+### Node runtime starts but preview is blank
 
-- Open **Logs**.
-- Confirm the development server listens on `0.0.0.0`, not only `localhost` inside the container.
-- Confirm the project uses port 3000 or a detected Vite port, or set project runtime metadata through the API until a UI field is added.
-- Confirm the start script remains running instead of exiting after a build.
+- Open **Logs** to see application output.
+- Confirm the server listens on `0.0.0.0`, not `127.0.0.1` (containers need `0.0.0.0`).
+- Confirm the dev server stays alive; some build tools exit after a one-shot build.
+- Default port is 3000 (Vite: 5173). Other ports need manual configuration.
 
-### A framework dependency will not install
+### "Runtime did not become ready"
 
-The dependency installer uses `npm ci` when a lockfile exists and `npm install --no-package-lock` otherwise. Check package names, lockfile compatibility, Docker network access, and the runtime logs.
+The container started but the application did not respond within the readiness window. Check **Logs** for startup errors. Common causes: wrong port, missing start script, or the process exited immediately.
 
-### Local CLI is installed but not detected
+### File errors: "leaves project", "reserved", "too large"
 
-Run the CLI's version command from the same terminal environment that starts CoWeb. On Windows, global npm command shims must be visible on `PATH`.
+CoWeb enforces path safety and size limits. Use only relative paths within the project (`src/app.js`). The `.coweb` namespace is reserved. Individual text files are capped at 2 MiB.
+
+### "This preview only connects to localhost MCP servers"
+
+Start the Creative Library first: `npm run mcp:docker` or `npm run mcp:start`. The MCP client only accepts `localhost`, `127.0.0.1`, or `::1` endpoints.
+
+For detailed diagnostics and additional scenarios (CLI timeout, dependency install failures, model output parsing, signature style issues, and container restart loops), see the full **[Troubleshooting Guide](TROUBLESHOOTING.md)**.
 
 ## 18. Cross-platform notes
 

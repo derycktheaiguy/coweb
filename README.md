@@ -2,210 +2,186 @@
 
 **Build the web with AI, without leaving the workspace.**
 
-CoWeb combines four things in one local interface:
+CoWeb is a local-first AI application workspace. Chat with a model or coding
+agent, edit durable multi-file projects, run the real application in a
+restricted Docker container, and inspect the result — all in one interface.
 
-1. A conversation with the model or coding agent you choose
-2. Durable, multi-file project editing
-3. A real running application beside the conversation
-4. Visual feedback tools such as click-to-edit, responsive viewports, logs, history, and audits
+---
 
-The goal is simple: stop switching between an AI terminal, an editor, and a separate browser tab just to see whether a change worked.
+## Why CoWeb
 
-> CoWeb is currently an open source v0.2 preview. Static HTML/CSS/JS, PHP, and Node.js runtimes are implemented. Broader runtime and MCP support remain roadmap work.
+Every AI web builder today sandboxes the output, constrains the model, and
+locks you to one infrastructure. CoWeb is different: you choose the model, you
+own the projects, and the render pane shows the honest result — no design
+system rewriting your styles, no static-only preview pretending server code ran.
 
-## What works now
+The same model that produces incomplete output in a bare CLI becomes a capable
+builder inside CoWeb because the harness gives it a system prompt, a validation
+loop, and a live render. The harness is the product.
 
-- Real projects stored under `~/.coweb/projects`
-- Static, PHP, and Node.js applications running in Docker
-- React, Vue, Svelte, Vite, Next.js, and similar projects through the Node runtime when their `package.json` provides a development or start script
-- Automatic runtime detection with a manual override
-- Multi-file AI updates and a built-in file editor
-- Live preview, runtime logs, reload, open, and responsive viewport controls
-- Click-to-edit element targeting
-- Accessibility and SEO audit checks against the live page
-- Light and dark themes
-- A first-run guided tour plus a detailed usage guide
-- Local Ollama models with no API key
-- OpenRouter by API key or OAuth PKCE
-- Any OpenAI-compatible API endpoint
-- Opt-in local Codex and Claude Code CLI support for users already signed in through those tools
-- Stackable SEO, AEO, GEO, design, accessibility, copywriting, CRO, performance, 3D, and data visualization skills
-- Custom skill import and export
-- Signature Style profiles extracted from screenshots using a vision model
-- Optional self-hosted Style Server
+---
 
-## Requirements
+## What ships in v0.2
 
-- [Node.js](https://nodejs.org/) 18 or newer
-- [Docker Desktop](https://www.docker.com/products/docker-desktop/) on Windows or macOS, or Docker Engine on Linux
-- At least one model connection if you want AI generation
+| Area | Feature |
+|---|---|
+| **Workspace** | Three-panel UI: chat, live application, and file/log/audit tools |
+| **Projects** | Durable multi-file projects stored under `~/.coweb/projects` |
+| **Runtimes** | Static HTML/CSS/JS, PHP, Node.js, and Node framework support via Docker |
+| **Preview** | Real running application beside the conversation, with responsive viewports, reload, and logs |
+| **Models** | Ollama (local, no key), OpenRouter (key or OAuth PKCE), any OpenAI-compatible API |
+| **Agents** | Opt-in local Codex and Claude Code CLI bridge for subscription holders |
+| **Skills** | Stackable SEO, accessibility, design systems, copywriting, 3D, and data visualization expertise |
+| **Style** | Extract your signature design DNA from screenshots with a vision model |
+| **MCP** | Local Creative Library server: reference sites, brand kits, animation recipes, components, copy voices |
+| **Editor** | Multi-file text editor with path safety, click-to-edit targeting, design token inspection |
+| **Audit** | Live accessibility and SEO checks against the running page |
+| **Self-healing** | Optional automatic error detection and repair loop with the model |
+| **Themes** | Light and dark themes |
+| **Tour** | Guided first-run walkthrough of every feature |
 
-Docker is not required to open the interface, but it is required to run real static, PHP, and Node project runtimes.
+---
 
 ## Quick start
 
 ```bash
-git clone <your-future-repository-url>
-cd CoWeb
+git clone https://github.com/<account>/coweb.git
+cd coweb
 npm start
 ```
 
-CoWeb binds to `127.0.0.1` and opens the printed localhost URL. The default is `http://localhost:4321/`. If that port is already occupied, CoWeb automatically selects the next available port.
+CoWeb binds to `127.0.0.1` and opens `http://localhost:4321/`. If the port is
+occupied, it automatically selects the next available port.
 
-Do not open `index.html` directly when using the full workspace. The local server provides project storage, runtime control, preview instrumentation, and optional agent CLI access.
+Do not open `index.html` directly — the workspace requires the local server for
+project APIs, Docker runtime management, and preview instrumentation.
 
-### Install the current checkout globally
+### Requirements
+
+- [Node.js](https://nodejs.org/) 18 or later
+- [Docker Desktop](https://www.docker.com/products/docker-desktop/) (Windows/macOS) or Docker Engine (Linux)
+- A model connection for AI generation (optional; the editor and audit tools work without one)
+
+### Global install
 
 ```bash
 npm install -g .
 coweb
 ```
 
-Once the package is published, the intended install command is:
-
-```bash
-npm install -g coweb
-coweb
-```
+---
 
 ## Connect a model
 
-Open **Settings** and choose one of these paths.
+Open **Settings** and choose one path:
 
-### Ollama
+**Ollama** — Zero API key. Pull a model and CoWeb connects to
+`http://localhost:11434/v1`. Run the setup script if the browser reports a CORS
+error.
 
-```bash
-ollama pull qwen3.5:2b
-```
+**OpenRouter** — One API key or one-click OAuth PKCE sign-in. Access the full
+OpenRouter catalog with your account credits.
 
-CoWeb connects to `http://localhost:11434/v1`. If browser CORS blocks the connection, run:
+**Custom** — Any OpenAI-compatible endpoint. Base URL, key, model. Works with
+local servers, cloud providers, and proxies.
 
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts\setup.ps1
-```
+**Local CLI** — Use your existing Codex or Claude Code login. Enable with
+`COWEB_CLI=1` before starting CoWeb. The bridge is disabled by default because
+it grants the agent direct project access.
 
-On macOS or Linux:
-
-```bash
-bash scripts/setup.sh
-```
-
-Models downloaded from Hugging Face can also be used when they are served through an OpenAI-compatible local runtime such as Ollama, LM Studio, or llama.cpp.
-
-### OpenRouter
-
-Use either:
-
-- An OpenRouter API key
-- **Connect with OpenRouter**, which uses OpenRouter's public OAuth PKCE flow and the user's OpenRouter account credits
-
-### Custom API
-
-Enter a base URL, API key if required, and model. CoWeb works with OpenAI-compatible services and local servers.
-
-### Codex or Claude Code subscription login
-
-CoWeb can call already installed and logged-in agent CLIs. This is how a desktop tool can use a supported vendor CLI login without pretending that a general ChatGPT or Claude web OAuth API exists.
-
-The bridge is intentionally disabled by default because the agent can edit the active project directly.
-
-PowerShell:
-
-```powershell
-$env:COWEB_CLI = "1"
-npm start
-```
-
-Windows Command Prompt:
-
-```bat
-set COWEB_CLI=1
-npm start
-```
-
-macOS or Linux:
-
-```bash
-COWEB_CLI=1 npm start
-```
-
-Then choose **Settings > Local CLI** and select Codex or Claude Code. CoWeb only exposes its strict allowlist and runs the agent in the active project directory.
+---
 
 ## Run a project
 
 1. Choose or create a project.
 2. Select **Auto**, **Static**, **PHP**, or **Node**.
 3. Press **Run**.
-4. Edit a file or describe a change in chat.
-5. Watch the same running project update in the center pane.
+4. The project starts in a restricted Docker container. The live preview
+   appears in the center pane.
+5. Edit files or describe a change in chat. The runtime reloads.
 
-Node projects use `npm run dev`, `npm start`, `server.js`, or `index.js`, in that order. Declared dependencies are installed into Docker volumes instead of the project directory.
+Auto-detection checks for `package.json` (Node), any `.php` file (PHP), and
+falls back to the static runtime.
+
+---
+
+## Architecture at a glance
+
+```
+CoWeb browser UI  ──→  Local Node control plane  ──→  Restricted Docker runtime
+      │                         │                              │
+      │                         ├─ Project store               ├─ Static (busybox)
+      ├─ Chat                    ├─ File APIs                   ├─ PHP (php:8.3-cli-alpine)
+      ├─ Live preview            ├─ Docker lifecycle            ├─ Node (node:22-alpine)
+      ├─ Editor & tools          └─ Preview proxy               └─ Nginx gateway (127.0.0.1)
+      │
+      └─ Model/agent connection
+```
+
+Runtime isolation: read-only root filesystem, dropped capabilities,
+`no-new-privileges`, internal networking by default, no Docker socket, CPU/
+memory/PID limits. Read the [Architecture & Security](docs/ARCHITECTURE.md)
+document for full details.
+
+---
 
 ## Security model
 
-Generated applications are untrusted code. CoWeb therefore uses a split control-plane and runtime design.
+Generated applications are untrusted code. CoWeb uses a split design:
 
-- The CoWeb server binds to localhost by default.
-- Each project application runs in a separate Docker container.
-- Isolated projects have no normal outbound Docker gateway.
-- A fixed-function Nginx sidecar exposes the project only on an ephemeral `127.0.0.1` port.
-- Project containers use a read-only root filesystem and read-only project mount.
-- Linux capabilities are dropped and `no-new-privileges` is enabled.
-- CPU, memory, PID, and temporary filesystem limits are applied.
-- The Docker socket is never mounted into generated project containers.
-- CoWeb metadata is stored outside the mounted project directory.
-- Node dependency installation uses a separate temporary container with network access, then the application returns to its configured runtime network.
+- Control plane binds to `127.0.0.1` by default
+- Every project runs in its own restricted Docker container
+- A fixed-function Nginx sidecar exposes only an ephemeral localhost port
+- Docker socket is never mounted into project containers
+- Metadata is stored outside the served project tree
+- API endpoints validate origin and apply rate limiting
+- CLI bridge filters sensitive environment variables
 
-The optional Local CLI mode is a different trust boundary. Codex or Claude Code runs as a host process with the permissions provided by that tool. Only enable it when you trust the selected agent and active project.
+Do not expose CoWeb directly to the public internet.
 
-Do not expose CoWeb directly to the public internet. It is a local development application, not a multi-tenant hosted service.
-
-## Why the CoWeb control plane runs on the host
-
-Running CoWeb itself inside Docker while asking it to create sibling containers normally requires mounting the Docker socket. That socket is effectively root-equivalent control of the host, so CoWeb does not require or recommend it.
-
-The safest current setup is:
-
-- CoWeb's small Node control plane on localhost
-- Every generated site or application inside its own restricted Docker runtime
-
-The included Docker Compose setup can host the CoWeb interface and Ollama, but project runtime management is unavailable there unless a future restricted Docker API proxy is added.
-
-## Cross-platform strategy
-
-CoWeb uses one repository for Windows, macOS, and Linux. Runtime behavior is normalized through Docker, while the control plane is a dependency-light Node application. Separate operating-system repositories are not needed.
-
-A native desktop shell such as Tauri can be added later without replacing the current project and runtime architecture.
+---
 
 ## Documentation
 
-- [Usage guide](docs/USAGE.md)
-- [Architecture and security](docs/ARCHITECTURE.md)
-- [MCP design plan](docs/MCP.md)
-- [Product specification](docs/SPEC.md)
-- [Style Server](style-server/README.md)
+| Document | Covers |
+|---|---|
+| [Usage Guide](docs/USAGE.md) | Step-by-step instructions for every feature |
+| [Troubleshooting](docs/TROUBLESHOOTING.md) | Common errors, diagnostics, and fixes |
+| [Architecture & Security](docs/ARCHITECTURE.md) | Runtime isolation, trust boundaries, design decisions |
+| [MCP & Creative Library](docs/MCP.md) | Local MCP server, tools, resources, and trust model |
+| [Creative Library Server](style-server/README.md) | Standalone MCP server deployment and REST API |
+| [Publishing](docs/PUBLISHING.md) | GitHub push checklist, release notes, and account setup |
+| [Product Specification](docs/SPEC.md) | Vision, markets, roadmap, and full feature plan |
+| [Contributing](CONTRIBUTING.md) | Development setup, PR guidelines, and MCP server conventions |
+| [Security Policy](SECURITY.md) | Vulnerability reporting, supported versions, hardening measures |
+| [License](LICENSE) | MIT — fork it, extend it, build on it |
+
+---
 
 ## Development
 
 ```bash
-npm test
-npm run test:syntax
-npm run test:docker
+npm test              # Unit + integration suite (10 tests)
+npm run test:syntax   # Syntax-check all JavaScript sources
+npm run test:docker   # Full Docker E2E: static, PHP, Node through the proxy
+npm run mcp:docker    # Start the Creative Library MCP in Docker
+npm run mcp:start     # Start the Creative Library MCP with Node directly
 ```
 
-The unit suite covers project templates, safe file paths, runtime detection, Docker restrictions, gateway configuration, and port detection. `npm run test:docker` starts an isolated temporary CoWeb server and validates static, PHP, and Node applications through the direct gateway and instrumented preview proxy.
+---
 
 ## Roadmap
 
-- Local MCP server registry and permissioned tool bridge
 - Python and additional runtime profiles
-- Explicit, reviewed custom Dockerfile support
-- Better binary asset management and project import
-- Git integration and richer multi-file checkpoints
-- Native desktop packaging
+- Reviewed custom Dockerfile support
+- Git-backed project history
+- Full binary asset management and project import
+- Native desktop packaging (Tauri or similar)
 - One-click deployment adapters
 - Community libraries for skills, style profiles, and runtime templates
 
+---
+
 ## License
 
-MIT. Fork it, extend it, and build on it.
+MIT. Fork it, extend it, and build on it. The harness is open. The engine is yours.
