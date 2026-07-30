@@ -104,11 +104,37 @@ function openBrowser(url) {
   }
 }
 
-server.listen(PORT, () => {
-  const url = `http://localhost:${PORT}/`;
+// Resilient startup: if the port is taken (e.g. CoWeb is already running, or a
+// previous run did not exit), fall back to the next free port instead of
+// crashing with an unhandled 'error' event. Never dies on EADDRINUSE.
+const MAX_PORT_ATTEMPTS = 10;
+let portAttempts = 0;
+
+server.on('error', (err) => {
+  if (err.code === 'EADDRINUSE' && portAttempts < MAX_PORT_ATTEMPTS) {
+    const busy = PORT + portAttempts;
+    portAttempts++;
+    const next = PORT + portAttempts;
+    console.log(`  Port ${busy} is in use (CoWeb may already be running there). Trying ${next} ...`);
+    setTimeout(() => server.listen(next), 150);
+  } else if (err.code === 'EADDRINUSE') {
+    console.error(`\n  No free port in ${PORT}..${PORT + MAX_PORT_ATTEMPTS}.`);
+    console.error(`  Another CoWeb server is probably already running — open http://localhost:${PORT}/\n`);
+    process.exit(1);
+  } else {
+    console.error('  Server error: ' + err.message);
+    process.exit(1);
+  }
+});
+
+server.on('listening', () => {
+  const port = server.address().port;
+  const url = `http://localhost:${port}/`;
   console.log(`\n  CoWeb serving ${ROOT}`);
   console.log(`  ${url}\n`);
   console.log('  Cross-origin isolation: ' + (process.env.COWEB_ISOLATE === '1' ? 'ON (WebContainers-ready)' : 'OFF (set COWEB_ISOLATE=1 for WebContainers)'));
   console.log('  Press Ctrl+C to stop.\n');
   openBrowser(url);
 });
+
+server.listen(PORT);
